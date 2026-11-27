@@ -885,7 +885,20 @@ function depositoPendiente(d) {
   return !d.pago_id;
 }
 
+// Descartado = todas sus asignaciones rechazadas y ninguna con pago (duplicado).
+function depositoDescartado(d) {
+  const total = Number(d.total_asignaciones || 0);
+  return total > 0 && Number(d.rechazadas || 0) === total;
+}
+
+function avisoDuplicadoDeposito(d) {
+  if (!d.posible_duplicado_de) return '';
+  return `<div><span class="badge bg-danger mt-1" title="Mismo integrante, monto y fecha de depósito">
+    ¿Duplicado de #${Number(d.posible_duplicado_de)}?</span></div>`;
+}
+
 function estadoBadgeDeposito(d) {
+  if (depositoDescartado(d)) return '<span class="badge bg-secondary">Descartado</span>';
   if (!depositoPendiente(d)) return '<span class="badge bg-success">Registrado</span>';
   if (Number(d.en_revision || 0) > 0) return '<span class="badge bg-warning text-dark">En revisión</span>';
   if (Number(d.por_confirmar || 0) > 0) return '<span class="badge bg-warning text-dark">Por confirmar</span>';
@@ -938,7 +951,7 @@ function renderizarTablaDepositos(depositos) {
       <td>${formatearMonto(d.monto)}</td>
       <td>${formatearFecha(d.fecha_deposito)}</td>
       <td>${d.concepto ? escaparHtml(d.concepto) : '—'}</td>
-      <td>${estadoBadgeDeposito(d)}</td>
+      <td>${estadoBadgeDeposito(d)}${avisoDuplicadoDeposito(d)}</td>
       <td class="text-nowrap">
         <button type="button" class="btn btn-sm btn-outline-primary" title="Ver comprobante" aria-label="Ver comprobante"
           onclick="verComprobanteDeposito(${Number(d.id)})"><i class="bi bi-file-earmark-text"></i></button>
@@ -1004,8 +1017,21 @@ function renderRepartoDeposito(filas) {
     return;
   }
 
+  repartoFilasActuales = filas;
   const hayConfirmables = filas.some(f => !f.pago_id && (f.estado === 'automatica' || f.estado === 'aprobada'));
   btnConfirmar.disabled = !hayConfirmables;
+
+  // Sin ningún pago aún: tesorería puede rehacer el reparto o descartar el comprobante
+  // (los enviados antes del reparto quedaron 100% a quien los subió).
+  const editable = !filas.some(f => f.pago_id);
+  const descartable = editable && filas.some(f => f.estado !== 'rechazada');
+  const herramientas = editable ? `
+    <div class="d-flex flex-wrap gap-2 mt-3">
+      <button type="button" class="btn btn-sm btn-outline-primary" onclick="editarRepartoDeposito()">
+        <i class="bi bi-pencil-square me-1"></i>Editar reparto</button>
+      ${descartable ? `<button type="button" class="btn btn-sm btn-outline-danger" onclick="descartarDeposito()">
+        <i class="bi bi-x-circle me-1"></i>Descartar (duplicado)</button>` : ''}
+    </div>` : '';
 
   cuerpo.innerHTML = filas.map(f => {
     const nombre = escaparHtml(`${f.nombres} ${f.apellido_paterno} ${f.apellido_materno || ''}`.trim());
@@ -1027,7 +1053,123 @@ function renderRepartoDeposito(filas) {
         </div>
         ${acciones}
       </div>`;
-  }).join('');
+  }).join('') + herramientas;
+
+  const deposito = depositosCargados.find(x => x.id === repartoDepositoActualId);
+  if (deposito && deposito.posible_duplicado_de && hayConfirmables) {
+    cuerpo.insertAdjacentHTML('afterbegin', `
+      <div class="alert alert-danger small py-2">
+        <i class="bi bi-exclamation-triangle me-1"></i>
+        El folio #${Number(deposito.posible_duplicado_de)} es del mismo integrante, con el mismo monto y fecha de depósito.
+        Compare ambos comprobantes antes de confirmar; si es el mismo depósito use <strong>Descartar (duplicado)</strong>.
+      </div>`);
+  }
+}
+
+// ---- Editor del reparto (tesorería) ----
+let repartoFilasActuales = [];
+
+function opcionesIntegranteReparto(seleccionado) {
+  return '<option value="">Seleccione un integrante</option>' + personasPago.map(p =>
+    `<option value="${escaparHtml(p.id)}"${String(seleccionado) === p.id ? ' selected' : ''}>${escaparHtml(p.etiqueta)}</option>`
+  ).join('');
+}
+
+function filaEditorReparto(integranteId, monto) {
+  return `
+    <div class="border rounded p-2 mb-2 fila-reparto-editor">
+      <input type="search" class="form-control form-control-sm mb-1" placeholder="Buscar por nombre o RUT"
+        oninput="filtrarIntegranteReparto(this)">
+      <div class="d-flex gap-2">
+        <select class="form-select form-select-sm reparto-integrante">${opcionesIntegranteReparto(integranteId)}</select>
+        <input type="number" min="1" step="1" class="form-control form-control-sm reparto-monto" style="max-width:8rem"
+          placeholder="Monto" value="${monto ? Number(monto) : ''}" oninput="actualizarTotalRepartoEditor()">
+        <button type="button" class="btn btn-sm btn-outline-danger" title="Quitar" aria-label="Quitar"
+          onclick="this.closest('.fila-reparto-editor').remove(); actualizarTotalRepartoEditor()"><i class="bi bi-trash"></i></button>
+      </div>
+    </div>`;
+}
+
+function filtrarIntegranteReparto(input) {
+  const select = input.parentElement.querySelector('.reparto-integrante');
+  const actual = select.value;
+  const palabras = normalizarTextoPago(input.value).split(/\s+/).filter(Boolean);
+  const visibles = personasPago.filter(p => palabras.every(w => p.busqueda.includes(w)));
+  select.innerHTML = '<option value="">' + (palabras.length ? `${visibles.length} encontrado(s)` : 'Seleccione un integrante') + '</option>' +
+    visibles.map(p => `<option value="${escaparHtml(p.id)}">${escaparHtml(p.etiqueta)}</option>`).join('');
+  if (visibles.length === 1) select.value = visibles[0].id;
+  else if (visibles.some(p => p.id === actual)) select.value = actual;
+}
+
+function totalDepositoActual() {
+  const d = depositosCargados.find(x => x.id === repartoDepositoActualId);
+  return d ? Number(d.monto) : 0;
+}
+
+function actualizarTotalRepartoEditor() {
+  const suma = [...document.querySelectorAll('#reparto_deposito_cuerpo .reparto-monto')]
+    .reduce((t, el) => t + (Number(el.value) || 0), 0);
+  const total = totalDepositoActual();
+  const el = document.getElementById('reparto_editor_total');
+  if (!el) return;
+  el.className = 'small fw-semibold ' + (suma === total ? 'text-success' : 'text-danger');
+  el.textContent = `Repartido ${formatearMonto(suma)} de ${formatearMonto(total)}` +
+    (suma === total ? '' : ` (faltan ${formatearMonto(total - suma)})`);
+}
+
+function editarRepartoDeposito() {
+  const deposito = depositosCargados.find(x => x.id === repartoDepositoActualId);
+  const iniciales = repartoFilasActuales.filter(f => f.estado !== 'rechazada');
+  const filas = iniciales.length ? iniciales.map(f => filaEditorReparto(f.integrante_id, f.monto_asignado)).join('')
+    : filaEditorReparto(deposito ? deposito.persona_id : '', deposito ? deposito.monto : '');
+  document.getElementById('btn_confirmar_reparto').disabled = true;
+  document.getElementById('reparto_deposito_cuerpo').innerHTML = `
+    ${deposito && deposito.concepto ? `<p class="small mb-2"><strong>Concepto:</strong> ${escaparHtml(deposito.concepto)}</p>` : ''}
+    <div id="reparto_editor_filas">${filas}</div>
+    <button type="button" class="btn btn-sm btn-outline-secondary mb-2" onclick="agregarFilaRepartoEditor()">
+      <i class="bi bi-plus-lg me-1"></i>Agregar beneficiario</button>
+    <div id="reparto_editor_total" class="small"></div>
+    <div class="d-flex gap-2 mt-3">
+      <button type="button" class="btn btn-sm btn-primary" onclick="guardarRepartoEditor()">Guardar reparto</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="cargarRepartoDeposito(repartoDepositoActualId)">Cancelar</button>
+    </div>`;
+  actualizarTotalRepartoEditor();
+}
+
+function agregarFilaRepartoEditor() {
+  document.getElementById('reparto_editor_filas').insertAdjacentHTML('beforeend', filaEditorReparto('', ''));
+  actualizarTotalRepartoEditor();
+}
+
+function guardarRepartoEditor() {
+  const asignaciones = [...document.querySelectorAll('#reparto_editor_filas .fila-reparto-editor')].map(fila => ({
+    integrante_id: Number(fila.querySelector('.reparto-integrante').value),
+    monto_asignado: Number(fila.querySelector('.reparto-monto').value)
+  }));
+  fetch(`${API_URL}/pagos/depositos/${repartoDepositoActualId}/asignaciones`, {
+    method: 'PUT',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ asignaciones })
+  })
+    .then(async res => { const d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.mensaje || 'No se pudo guardar el reparto'); return d; })
+    .then(d => {
+      mostrarAlerta(d.mensaje || 'Reparto actualizado', 'success');
+      cargarRepartoDeposito(repartoDepositoActualId);
+      cargarTablaDepositos();
+    })
+    .catch(err => mostrarAlerta(err.message, 'danger'));
+}
+
+async function descartarDeposito() {
+  if (!(await confirmarAccion(`¿Descartar el comprobante folio ${repartoDepositoActualId}? No se registrará ningún pago con él (úselo para depósitos enviados dos veces).`))) return;
+  fetch(`${API_URL}/pagos/depositos/${repartoDepositoActualId}/descartar`, { method: 'POST', headers: getAuthHeaders() })
+    .then(async res => { const d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.mensaje || 'No se pudo descartar'); return d; })
+    .then(d => {
+      bootstrap.Modal.getInstance(document.getElementById('modal_reparto_deposito'))?.hide();
+      mostrarAlerta(d.mensaje || 'Comprobante descartado', 'success');
+      cargarTablaDepositos();
+    })
+    .catch(err => mostrarAlerta(err.message, 'danger'));
 }
 
 function aprobarAsignacionReparto(id) {

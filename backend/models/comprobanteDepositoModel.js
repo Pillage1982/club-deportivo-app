@@ -120,7 +120,16 @@ exports.listarPanel = () =>
               WHERE a.comprobante_id = cd.id AND a.estado = 'pendiente_revision') AS en_revision,
            (SELECT COUNT(*) FROM comprobante_asignaciones a
               WHERE a.comprobante_id = cd.id AND a.pago_id IS NULL
-                AND a.estado IN ('automatica','aprobada')) AS por_confirmar
+                AND a.estado IN ('automatica','aprobada')) AS por_confirmar,
+           (SELECT COUNT(*) FROM comprobante_asignaciones a
+              WHERE a.comprobante_id = cd.id AND a.estado = 'rechazada'
+                AND a.pago_id IS NULL) AS rechazadas,
+           -- Otro comprobante del mismo integrante, monto y fecha (los antiguos no
+           -- tienen hash, así que un reenvío del mismo depósito no se detectó al subirlo).
+           (SELECT MIN(o.id) FROM comprobantes_deposito o
+              WHERE o.persona_id = cd.persona_id AND o.id <> cd.id
+                AND o.fecha_deposito = cd.fecha_deposito
+                AND COALESCE(o.monto_total, o.monto) = COALESCE(cd.monto_total, cd.monto)) AS posible_duplicado_de
     FROM comprobantes_deposito cd
     JOIN personas p ON p.id = cd.persona_id
     ORDER BY (cd.pago_id IS NULL) DESC, cd.creado_en DESC
@@ -135,7 +144,10 @@ exports.listarPendientesPersona = personaId =>
   `, [personaId]);
 
 exports.obtenerPorId = id =>
-  ejecutar('SELECT id, persona_id, adjunto_path, pago_id, concepto, monto_total FROM comprobantes_deposito WHERE id = ?', [id])
+  ejecutar(`SELECT id, persona_id, adjunto_path, pago_id, concepto,
+                   COALESCE(monto_total, monto) AS monto_total,
+                   DATE_FORMAT(fecha_deposito, '%Y-%m-%d') AS fecha_deposito
+            FROM comprobantes_deposito WHERE id = ?`, [id])
     .then(rows => rows[0] || null);
 
 // Solo vincula si sigue pendiente: evita que dos pagos usen el mismo comprobante.

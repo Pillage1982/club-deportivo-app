@@ -586,6 +586,8 @@ exports.eliminar = (req, res) => {
       borrarComprobante(comprobante);
       comprobanteDepositoModel.desvincularPago(req.params.id)
         .catch(e => console.error('Error liberando comprobante de depósito:', e));
+      comprobanteAsignacionModel.liberarPago(Number(req.params.id))
+        .catch(e => console.error('Error liberando asignación del reparto:', e));
 
       // Confirma eliminación frontend
       res.json({
@@ -708,14 +710,17 @@ function confirmarAsignacionPromise(asignacion, comprobante) {
         metodo: 'transferencia',
         tipo_pago: 'cuota',
         detalle: comprobante.concepto || null,
-        comprobante_path: comprobante.adjunto_path
+        comprobante_path: comprobante.adjunto_path,
+        // El pago ocurrió el día del depósito, no el día que tesorería confirma
+        // (define el puntaje anticipado/oportuno de la cuota).
+        fecha_pago_real: normalizarFechaPago(comprobante.fecha_deposito)
       };
       pagoModel.crearPagoConDetalles(data, reparto.detalles, (errP, resultado) => {
         if (errP) return reject(errP);
         comprobanteAsignacionModel.marcarConPago(asignacion.id, resultado.pagoId)
           .then(() => {
             if (reparto.pagadas.length) {
-              procesarPuntajeCuotasAnual(Number(asignacion.integrante_id), reparto.pagadas);
+              procesarPuntajeCuotasAnual(Number(asignacion.integrante_id), reparto.pagadas, data.fecha_pago_real);
               recalcularAsistenciasPersona(Number(asignacion.integrante_id));
             }
             resolve(resultado.pagoId);
@@ -756,6 +761,69 @@ exports.confirmarReparto = async (req, res) => {
   } catch (err) {
     console.error('Error confirmando reparto:', err);
     res.status(500).json({ mensaje: 'No se pudo confirmar el reparto' });
+  }
+};
+
+// Tesorería rehace el reparto (beneficiarios y montos). Pensado para comprobantes
+// enviados antes del reparto, que quedaron 100% a quien lo subió aunque cubran a
+// varios integrantes. La suma debe ser exactamente el total del comprobante.
+exports.editarReparto = async (req, res) => {
+  const comprobanteId = Number(req.params.id);
+  const filas = Array.isArray(req.body && req.body.asignaciones) ? req.body.asignaciones : [];
+  try {
+    const comprobante = await comprobanteDepositoModel.obtenerPorId(comprobanteId);
+    if (!comprobante) return res.status(404).json({ mensaje: 'Comprobante no encontrado' });
+
+    if (!filas.length) return res.status(400).json({ mensaje: 'Agregue al menos un beneficiario' });
+    const limpias = filas.map(f => ({
+      integrante_id: Number(f.integrante_id),
+      monto_asignado: Number(f.monto_asignado)
+    }));
+    if (limpias.some(f => !Number.isInteger(f.integrante_id) || f.integrante_id <= 0)) {
+      return res.status(400).json({ mensaje: 'Seleccione el integrante en cada fila' });
+    }
+    if (limpias.some(f => !Number.isInteger(f.monto_asignado) || f.monto_asignado <= 0)) {
+      return res.status(400).json({ mensaje: 'Cada monto debe ser un entero mayor a 0' });
+    }
+    if (new Set(limpias.map(f => f.integrante_id)).size !== limpias.length) {
+      return res.status(400).json({ mensaje: 'Un integrante aparece dos veces en el reparto' });
+    }
+    const suma = limpias.reduce((t, f) => t + f.monto_asignado, 0);
+    const total = Number(comprobante.monto_total);
+    if (suma !== total) {
+      return res.status(400).json({ mensaje: `El reparto suma $${suma} y el comprobante es de $${total}` });
+    }
+    for (const f of limpias) {
+      const persona = await comprobanteAsignacionModel.obtenerIntegrante({ id: f.integrante_id });
+      if (!persona) return res.status(400).json({ mensaje: `El integrante ${f.integrante_id} no existe o está retirado` });
+    }
+
+    await comprobanteAsignacionModel.reemplazarReparto(comprobanteId, limpias, req.usuario.id);
+    res.json({ mensaje: 'Reparto actualizado. Revíselo y presione "Confirmar reparto".' });
+  } catch (err) {
+    if (err.code === 'CON_PAGO') {
+      return res.status(409).json({ mensaje: 'Este comprobante ya tiene pagos registrados; su reparto no se puede editar' });
+    }
+    console.error('Error editando reparto:', err);
+    res.status(500).json({ mensaje: 'No se pudo editar el reparto' });
+  }
+};
+
+// Descarta un comprobante duplicado: sus asignaciones sin pago quedan 'rechazada'
+// y sale de los pendientes. No borra el archivo ni la fila (queda el historial).
+exports.descartarDeposito = async (req, res) => {
+  const comprobanteId = Number(req.params.id);
+  try {
+    const comprobante = await comprobanteDepositoModel.obtenerPorId(comprobanteId);
+    if (!comprobante) return res.status(404).json({ mensaje: 'Comprobante no encontrado' });
+    const resultado = await comprobanteAsignacionModel.descartarComprobante(comprobanteId, req.usuario.id);
+    if (!resultado.affectedRows) {
+      return res.status(400).json({ mensaje: 'No hay asignaciones pendientes que descartar' });
+    }
+    res.json({ mensaje: 'Comprobante descartado' });
+  } catch (err) {
+    console.error('Error descartando comprobante:', err);
+    res.status(500).json({ mensaje: 'No se pudo descartar el comprobante' });
   }
 };
 
