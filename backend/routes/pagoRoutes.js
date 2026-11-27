@@ -113,6 +113,18 @@ router.post(
   roleMiddleware('admin', 'tesorero'),
   controller.rechazarAsignacion
 );
+router.put(
+  '/depositos/:id/asignaciones',
+  authMiddleware,
+  roleMiddleware('admin', 'tesorero'),
+  controller.editarReparto
+);
+router.post(
+  '/depositos/:id/descartar',
+  authMiddleware,
+  roleMiddleware('admin', 'tesorero'),
+  controller.descartarDeposito
+);
 router.post(
   '/depositos/:id/confirmar',
   authMiddleware,

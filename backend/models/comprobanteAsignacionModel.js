@@ -90,6 +90,65 @@ exports.marcarConPago = (id, pagoId) =>
     [pagoId, id]
   );
 
+// Tesorería rehace el reparto de un comprobante (p. ej. los anteriores al reparto,
+// que quedaron 100% a quien lo subió). Solo si NINGUNA asignación tiene pago: borra
+// las actuales e inserta las nuevas como 'aprobada', todo en una transacción.
+// filas: [{ integrante_id, monto_asignado }]. Rechaza con code 'CON_PAGO' si ya hay pagos.
+exports.reemplazarReparto = (comprobanteId, filas, revisadoPor) =>
+  new Promise((resolve, reject) => {
+    db.getConnection((err, conexion) => {
+      if (err) return reject(err);
+      const cerrar = e => (e && e.fatal) ? conexion.destroy() : conexion.release();
+      const fallar = e => conexion.rollback(() => { cerrar(e); reject(e); });
+      const q = (sql, params) => new Promise((ok, ko) =>
+        conexion.query(sql, params, (e, r) => (e ? ko(e) : ok(r))));
+
+      conexion.beginTransaction(async errTx => {
+        if (errTx) { cerrar(errTx); return reject(errTx); }
+        try {
+          const actuales = await q(
+            'SELECT id, pago_id FROM comprobante_asignaciones WHERE comprobante_id = ? FOR UPDATE',
+            [comprobanteId]);
+          if (actuales.some(a => a.pago_id)) {
+            const e = new Error('El comprobante ya tiene pagos registrados');
+            e.code = 'CON_PAGO';
+            return fallar(e);
+          }
+          await q('DELETE FROM comprobante_asignaciones WHERE comprobante_id = ?', [comprobanteId]);
+          for (const f of filas) {
+            await q(
+              `INSERT INTO comprobante_asignaciones
+                 (comprobante_id, integrante_id, monto_asignado, estado, revisado_por, revisado_en)
+               VALUES (?, ?, ?, 'aprobada', ?, NOW())`,
+              [comprobanteId, f.integrante_id, f.monto_asignado, revisadoPor]);
+          }
+          conexion.commit(errCommit => {
+            if (errCommit) return fallar(errCommit);
+            conexion.release();
+            resolve();
+          });
+        } catch (e) {
+          fallar(e);
+        }
+      });
+    });
+  });
+
+// Descarta un comprobante (duplicado o inválido): sus asignaciones sin pago pasan
+// a 'rechazada'. Las que ya tienen pago no se tocan.
+exports.descartarComprobante = (comprobanteId, revisadoPor) =>
+  ejecutar(
+    `UPDATE comprobante_asignaciones
+       SET estado='rechazada', revisado_por=?, revisado_en=NOW()
+     WHERE comprobante_id=? AND pago_id IS NULL`,
+    [revisadoPor, comprobanteId]
+  );
+
+// Al eliminar un pago: su asignación vuelve a quedar sin pago (el depósito reaparece
+// "Por confirmar" y tesorería decide si confirmarlo de nuevo o descartarlo).
+exports.liberarPago = pagoId =>
+  ejecutar('UPDATE comprobante_asignaciones SET pago_id = NULL WHERE pago_id = ?', [pagoId]);
+
 // El tesorero autoriza a un pagador a pagar por un beneficiario (pagos futuros = automatica).
 exports.autorizarPagador = (pagadorId, beneficiarioId, autorizadoPor) =>
   ejecutar(
