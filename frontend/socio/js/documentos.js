@@ -361,30 +361,33 @@ function enviarJustificacion() {
     return;
   }
 
-  const datos = new FormData();
-  if (f.evento) {
-    datos.append('evento_id', f.evento.id);
-  } else {
-    datos.append('referencia', f.referencia);
-    datos.append('referencia_otro', f.referenciaOtro);
-    datos.append('fecha_actividad', f.fecha);
-  }
-  datos.append('motivo_tipo', f.motivoTipo);
-  datos.append('condicion', f.condicion);
-  datos.append('motivo', f.motivo);
-  if (f.quienEntrega) datos.append('quien_entrega', f.quienEntrega);
-  if (f.archivo) datos.append('adjunto', f.archivo);
-
   const boton = document.getElementById('btn_enviar_justificacion');
   boton.disabled = true;
   respuesta.innerHTML = '';
 
-  // Sin Content-Type: el navegador arma el multipart con su boundary.
-  fetch(`${API_URL}/socio-auth/documentos/justificaciones`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${getSocioToken()}` },
-    body: datos
-  })
+  archivoParaEnviar('just_adjunto')
+    .then(archivo => {
+      const datos = new FormData();
+      if (f.evento) {
+        datos.append('evento_id', f.evento.id);
+      } else {
+        datos.append('referencia', f.referencia);
+        datos.append('referencia_otro', f.referenciaOtro);
+        datos.append('fecha_actividad', f.fecha);
+      }
+      datos.append('motivo_tipo', f.motivoTipo);
+      datos.append('condicion', f.condicion);
+      datos.append('motivo', f.motivo);
+      if (f.quienEntrega) datos.append('quien_entrega', f.quienEntrega);
+      if (archivo) datos.append('adjunto', archivo);
+
+      // Sin Content-Type: el navegador arma el multipart con su boundary.
+      return fetch(`${API_URL}/socio-auth/documentos/justificaciones`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getSocioToken()}` },
+        body: datos
+      });
+    })
     .then(async res => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.mensaje || 'No se pudo enviar la carta');
@@ -392,6 +395,7 @@ function enviarJustificacion() {
     })
     .then(data => {
       document.getElementById('form_justificacion').reset();
+      delete archivosEnMemoria.just_adjunto;
       document.getElementById('just_otro_campos').classList.add('d-none');
       volverMenuDocumentos();
       document.getElementById('docs_respuesta').innerHTML =
@@ -399,7 +403,7 @@ function enviarJustificacion() {
       cargarDocumentos();
     })
     .catch(err => {
-      respuesta.innerHTML = alertaDocumentos('danger', err.message);
+      respuesta.innerHTML = alertaDocumentos('danger', mensajeErrorEnvio(err, 'No se pudo enviar la carta'));
       // La actividad pudo cerrarse mientras escribía: refresca la lista.
       cargarDocumentos();
     })
@@ -749,25 +753,28 @@ function enviarComprobante() {
     return;
   }
 
-  const datos = new FormData();
-  datos.append('banco', f.banco);
-  datos.append('numero_transaccion', f.numero);
-  datos.append('monto_total', f.monto_total);
-  datos.append('fecha_deposito', f.fecha);
-  if (f.concepto) datos.append('concepto', f.concepto);
-  datos.append('reparto', JSON.stringify(f.reparto));
-  datos.append('comprobante', f.archivo);
-
   const boton = document.getElementById('btn_enviar_comprobante');
   boton.disabled = true;
   respuesta.innerHTML = '';
 
-  // Sin Content-Type: el navegador arma el multipart con su boundary.
-  fetch(`${API_URL}/socio-auth/documentos/comprobantes`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${getSocioToken()}` },
-    body: datos
-  })
+  archivoParaEnviar('comp_archivo')
+    .then(archivo => {
+      const datos = new FormData();
+      datos.append('banco', f.banco);
+      datos.append('numero_transaccion', f.numero);
+      datos.append('monto_total', f.monto_total);
+      datos.append('fecha_deposito', f.fecha);
+      if (f.concepto) datos.append('concepto', f.concepto);
+      datos.append('reparto', JSON.stringify(f.reparto));
+      datos.append('comprobante', archivo);
+
+      // Sin Content-Type: el navegador arma el multipart con su boundary.
+      return fetch(`${API_URL}/socio-auth/documentos/comprobantes`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getSocioToken()}` },
+        body: datos
+      });
+    })
     .then(async res => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.mensaje || 'No se pudo enviar el comprobante');
@@ -775,13 +782,14 @@ function enviarComprobante() {
     })
     .then(data => {
       document.getElementById('form_comprobante').reset();
+      delete archivosEnMemoria.comp_archivo;
       volverMenuDocumentos();
       document.getElementById('docs_respuesta').innerHTML =
         alertaDocumentos(data.correoEnviado ? 'success' : 'warning', data.mensaje);
       cargarDocumentos();
     })
     .catch(err => {
-      respuesta.innerHTML = alertaDocumentos('danger', err.message);
+      respuesta.innerHTML = alertaDocumentos('danger', mensajeErrorEnvio(err, 'No se pudo enviar el comprobante'));
     })
     .finally(() => { boton.disabled = false; });
 }
@@ -993,4 +1001,51 @@ function descargarCartaPermiso(id, boton) {
       document.getElementById('docs_respuesta').innerHTML = alertaDocumentos('danger', err.message);
     })
     .finally(() => { if (boton) boton.disabled = false; });
+}
+
+// =====================================
+// ARCHIVOS ADJUNTOS: COPIA EN MEMORIA Y ERRORES DE RED
+// =====================================
+// En Chrome de Android, una imagen elegida desde WhatsApp o la galería es un
+// permiso temporal: si se revoca antes de enviar (la app pasó a segundo plano,
+// WhatsApp limpió su caché...), el envío falla con "Failed to fetch" sin llegar
+// al servidor. Por eso el archivo se copia a memoria en cuanto se elige y se
+// envía esa copia.
+const archivosEnMemoria = {};
+
+function copiarArchivo(original) {
+  return original.arrayBuffer().then(buffer =>
+    new File([buffer], original.name, { type: original.type, lastModified: original.lastModified }));
+}
+
+['comp_archivo', 'just_adjunto'].forEach(id => {
+  const input = document.getElementById(id);
+  if (!input) return;
+  input.addEventListener('change', () => {
+    delete archivosEnMemoria[id];
+    const original = input.files[0];
+    if (!original) return;
+    const copia = copiarArchivo(original);
+    copia.catch(() => {}); // el error se informa al enviar
+    archivosEnMemoria[id] = copia;
+  });
+});
+
+// Archivo listo para el FormData (null si no se eligió ninguno).
+function archivoParaEnviar(id) {
+  const input = document.getElementById(id);
+  const original = input && input.files[0];
+  if (!original) return Promise.resolve(null);
+  return (archivosEnMemoria[id] || copiarArchivo(original)).catch(() => {
+    throw new Error('No se pudo leer el archivo. Vuelve a seleccionarlo; si viene de WhatsApp, guárdalo primero en la galería y elígelo desde ahí.');
+  });
+}
+
+// fetch rechaza con TypeError ("Failed to fetch") cuando no hubo respuesta.
+function mensajeErrorEnvio(err, porDefecto) {
+  if (err instanceof TypeError) {
+    return 'Se cortó la conexión mientras se enviaba. Revisa tu señal o Wi-Fi y vuelve a presionar "Enviar". '
+      + 'Si al reintentar te dice que ya lo registraste, quedó bien enviado.';
+  }
+  return (err && err.message) || porDefecto;
 }
