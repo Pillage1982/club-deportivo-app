@@ -22,32 +22,123 @@ function emailConfigurado() {
 // EMAIL_HOST=smtp.hostinger.com, EMAIL_PORT=465.
 // authOverride: credenciales { user, pass } de otro buzón (p. ej. presidencia@) para
 // que el correo salga realmente desde esa dirección; sin él usa EMAIL_USER/EMAIL_PASS.
-function crearTransporter(authOverride) {
-  const auth = authOverride || {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS
-  };
+// Tiempos límite: sin ellos un SMTP que no responde deja colgada la petición
+// (p. ej. el envío de un comprobante desde el Portal espera este correo).
+const TIEMPOS_SMTP = {
+  connectionTimeout: 15000,
+  greetingTimeout: 10000,
+  socketTimeout: 30000
+};
 
+function opcionesTransporte(auth, extra) {
   if (process.env.EMAIL_HOST) {
     const port = Number(process.env.EMAIL_PORT) || 465;
-    return nodemailer.createTransport({
+    return {
       host: process.env.EMAIL_HOST,
       port,
       secure: port === 465,
-      auth
-    });
+      auth,
+      ...TIEMPOS_SMTP,
+      ...extra
+    };
   }
 
-  return nodemailer.createTransport({ service: 'gmail', auth });
+  return { service: 'gmail', auth, ...TIEMPOS_SMTP, ...extra };
 }
 
-function enviarCorreo({ destinatario, asunto, cuerpo, cc, replyTo, adjuntos, remitente, auth }) {
+function authPorDefecto() {
+  return {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASS
+  };
+}
+
+function crearTransporter(authOverride) {
+  return nodemailer.createTransport(opcionesTransporte(authOverride || authPorDefecto()));
+}
+
+// ---------------------------------------------------------------------------
+// ENVÍO MASIVO (avisos de inasistencia)
+// ---------------------------------------------------------------------------
+// El 28-11-2026 se cerraron 7 actividades a la vez y salieron ~2.100 correos en
+// paralelo, cada uno con su propia conexión: Hostinger bloqueó la cuenta
+// ("535 5.7.8 Temporarily blacklisted IP/Login Tuple") y solo llegaron 23.
+// Ahora los avisos pasan por UNA fila global, con UNA conexión reutilizada y un
+// máximo por minuto (EMAIL_MASIVO_POR_MINUTO, por defecto 30). Si el servidor
+// rechaza la cuenta se detiene la fila para no prolongar el bloqueo.
+let transporteMasivo = null;
+
+function obtenerTransporteMasivo() {
+  if (!transporteMasivo) {
+    const porMinuto = Math.max(1, Number(process.env.EMAIL_MASIVO_POR_MINUTO) || 30);
+    transporteMasivo = nodemailer.createTransport(opcionesTransporte(authPorDefecto(), {
+      pool: true,
+      maxConnections: 1,
+      maxMessages: 100,
+      rateDelta: 60000,
+      rateLimit: porMinuto
+    }));
+  }
+  return transporteMasivo;
+}
+
+// Errores que indican que el servidor rechaza la cuenta o la IP: seguir
+// intentando solo alarga el bloqueo.
+function esBloqueoSmtp(err) {
+  if (!err) return false;
+  const texto = `${err.responseCode || ''} ${err.message || ''}`;
+  return err.code === 'EAUTH'
+    || /\b535\b|blacklist|too many failed logins|too many (connections|messages)|rate limit/i.test(texto);
+}
+
+const filaMasiva = [];
+let filaMasivaActiva = false;
+
+function encolarCorreoMasivo(opciones) {
+  return new Promise((resolve, reject) => {
+    filaMasiva.push({ opciones, resolve, reject });
+    procesarFilaMasiva();
+  });
+}
+
+async function procesarFilaMasiva() {
+  if (filaMasivaActiva) return;
+  filaMasivaActiva = true;
+
+  try {
+    while (filaMasiva.length > 0) {
+      const tarea = filaMasiva.shift();
+      try {
+        tarea.resolve(await obtenerTransporteMasivo().sendMail(tarea.opciones));
+      } catch (err) {
+        tarea.reject(err);
+
+        if (esBloqueoSmtp(err)) {
+          const descartados = filaMasiva.splice(0, filaMasiva.length);
+          console.error(`[Email] Servidor SMTP rechazó la cuenta (${err.responseCode || err.code || 'sin código'}). Se detiene el envío masivo; ${descartados.length} correo(s) sin enviar.`);
+          const errorBloqueo = new Error('Envío masivo detenido: el servidor SMTP rechazó la cuenta');
+          errorBloqueo.code = 'EMASIVO_DETENIDO';
+          descartados.forEach(t => t.reject(errorBloqueo));
+          if (transporteMasivo) {
+            transporteMasivo.close();
+            transporteMasivo = null;
+          }
+        }
+      }
+    }
+  } finally {
+    filaMasivaActiva = false;
+  }
+}
+
+// masivo: true → pasa por la fila de envío masivo (solo con la cuenta por defecto).
+function enviarCorreo({ destinatario, asunto, cuerpo, cc, replyTo, adjuntos, remitente, auth, masivo }) {
   if (!emailConfigurado()) {
     console.warn('[Email] No configurado. Correo no enviado a:', destinatario);
     return Promise.resolve();
   }
 
-  return crearTransporter(auth).sendMail({
+  const opciones = {
     from: remitente || `"Gran Diablada Calameña" <${process.env.EMAIL_USER}>`,
     to: destinatario,
     cc: cc || undefined,
@@ -55,7 +146,11 @@ function enviarCorreo({ destinatario, asunto, cuerpo, cc, replyTo, adjuntos, rem
     subject: asunto,
     html: cuerpo,
     attachments: adjuntos || undefined
-  });
+  };
+
+  if (masivo && !auth) return encolarCorreoMasivo(opciones);
+
+  return crearTransporter(auth).sendMail(opciones);
 }
 
 // Texto ingresado por el socio (motivo, nombres...) va dentro de HTML del correo.
@@ -125,7 +220,8 @@ function notificarAusenteEvento(persona, evento) {
   return enviarCorreo({
     destinatario: persona.email,
     asunto: `Ausencia registrada — ${evento.nombre}`,
-    cuerpo
+    cuerpo,
+    masivo: true
   });
 }
 
@@ -139,22 +235,32 @@ async function notificarAusentesEvento(ausentes, evento) {
     return;
   }
 
-  console.log(`[Email] Enviando notificaciones a ${conEmail.length} ausente(s)...`);
+  console.log(`[Email] Encolando avisos de inasistencia de "${evento.nombre}" para ${conEmail.length} ausente(s)...`);
 
+  // Los correos se encolan todos, pero la fila los envía de a uno.
   const resultados = await Promise.allSettled(
     conEmail.map(persona => notificarAusenteEvento(persona, evento))
   );
 
   const enviados = resultados.filter(r => r.status === 'fulfilled').length;
-  const fallidos = resultados.filter(r => r.status === 'rejected').length;
+  const rechazos = resultados.filter(r => r.status === 'rejected').map(r => r.reason);
+  const detenidos = rechazos.filter(e => e && e.code === 'EMASIVO_DETENIDO').length;
+  const fallidos = rechazos.length - detenidos;
 
+  // Un resumen por tipo de error en vez de una línea por correo.
   if (fallidos > 0) {
-    resultados
-      .filter(r => r.status === 'rejected')
-      .forEach(r => console.error('[Email] Error al enviar:', r.reason));
+    const porMensaje = {};
+    rechazos
+      .filter(e => !e || e.code !== 'EMASIVO_DETENIDO')
+      .forEach(e => {
+        const clave = (e && e.message) || String(e);
+        porMensaje[clave] = (porMensaje[clave] || 0) + 1;
+      });
+    Object.entries(porMensaje).forEach(([mensaje, n]) =>
+      console.error(`[Email] Error al enviar (${n}): ${mensaje}`));
   }
 
-  console.log(`[Email] ${enviados} enviados, ${fallidos} fallidos.`);
+  console.log(`[Email] "${evento.nombre}": ${enviados} enviados, ${fallidos} fallidos${detenidos ? `, ${detenidos} sin enviar por bloqueo del servidor` : ''}.`);
 }
 
 // Enlace de "¿Olvidaste tu contraseña?" (directiva o socio).
@@ -836,6 +942,7 @@ function enviarSaludoCumpleanos(persona) {
 
 module.exports = {
   notificarAusentesEvento,
+  esBloqueoSmtp,
   enviarSaludoCumpleanos,
   enviarEnlaceRecuperacion,
   enviarCartaJustificacion,
