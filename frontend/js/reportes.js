@@ -127,6 +127,7 @@ const ESCUADRAS_EXPORT_GDC = [
   { nombre: 'Socios Honorarios',     patron: /^socios? honorario/ }
 ];
 const ESCUADRA_SIN_ASIGNAR = 'Sin Escuadra';
+const ESCUADRA_POR_ASIGNAR = GRUPO_NUEVOS_POR_ASIGNAR;
 
 function _textoPlano(valor) {
   return String(valor || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -135,6 +136,7 @@ function _textoPlano(valor) {
 
 function _escuadraDe(persona) {
   if (Number(persona.es_honorario) === 1) return 'Socios Honorarios';
+  if (esBloquePorAsignar(persona.bloque)) return ESCUADRA_POR_ASIGNAR;
   const bloque = _textoPlano(persona.bloque);
   const escuadra = ESCUADRAS_EXPORT_GDC.find(e => e.patron.test(bloque));
   return escuadra ? escuadra.nombre : ESCUADRA_SIN_ASIGNAR;
@@ -147,7 +149,7 @@ function _compararPorNombre(a, b) {
 
 // Devuelve solo las escuadras con integrantes, en el orden del cliente.
 function _agruparIntegrantesPorEscuadra(personas) {
-  const orden = [...ESCUADRAS_EXPORT_GDC.map(e => e.nombre), ESCUADRA_SIN_ASIGNAR];
+  const orden = [...ESCUADRAS_EXPORT_GDC.map(e => e.nombre), ESCUADRA_POR_ASIGNAR, ESCUADRA_SIN_ASIGNAR];
   const grupos = new Map(orden.map(nombre => [nombre, []]));
   personas.forEach(p => grupos.get(_escuadraDe(p)).push(p));
   return orden

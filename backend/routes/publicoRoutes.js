@@ -15,7 +15,7 @@ const rateLimit = require('express-rate-limit');
 // códigos al azar.
 const verificacionRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 30,
+  limit: 30,
   standardHeaders: true,
   legacyHeaders: false,
   message: { mensaje: 'Demasiadas consultas desde esta conexión. Intenta nuevamente en unos minutos.' }

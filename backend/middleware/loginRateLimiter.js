@@ -5,7 +5,7 @@ const rateLimit = require('express-rate-limit');
 
 module.exports = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutos
-  max: 10,
+  limit: 10,
   standardHeaders: true,
   legacyHeaders: false,
   message: { mensaje: 'Demasiados intentos de inicio de sesión. Intenta nuevamente en unos minutos.' }

@@ -4,7 +4,7 @@ const rateLimit = require('express-rate-limit');
 
 module.exports = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hora
-  max: 5,
+  limit: 5,
   standardHeaders: true,
   legacyHeaders: false,
   message: { mensaje: 'Demasiadas solicitudes desde esta conexión. Intenta nuevamente en una hora.' }
