@@ -368,10 +368,20 @@ function nombreCompletoPersona(persona) {
 // Los bloques mantienen el orden de siempre (comparación del texto en minúsculas),
 // con "Sin bloque" al final; dentro de cada bloque, los integrantes van en orden
 // alfabético por el nombre tal como se muestra en la tabla (nombres y apellidos).
+// Los "Nuevos por asignar" (bloque doble) van juntos en su propio grupo.
+function grupoBloquePersona(persona) {
+  return esBloquePorAsignar(persona.bloque) ? GRUPO_NUEVOS_POR_ASIGNAR : (persona.bloque || '');
+}
+
+function celdaBloquePersona(persona) {
+  if (!esBloquePorAsignar(persona.bloque)) return escaparHtml(persona.bloque || '');
+  return `<span class="badge bg-warning text-dark me-1" title="Elegir el bloque definitivo en Editar">Por asignar</span>${escaparHtml(persona.bloque)}`;
+}
+
 function ordenarPorBloqueYNombre(personas) {
   return [...personas].sort((a, b) => {
-    const bloqueA = (a.bloque || '').toLowerCase();
-    const bloqueB = (b.bloque || '').toLowerCase();
+    const bloqueA = grupoBloquePersona(a).toLowerCase();
+    const bloqueB = grupoBloquePersona(b).toLowerCase();
     if (!bloqueA !== !bloqueB) return bloqueA ? -1 : 1;
     if (bloqueA !== bloqueB) return bloqueA.localeCompare(bloqueB, 'es');
     return nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es', { sensitivity: 'base' });
@@ -408,7 +418,7 @@ function renderizarTablaPersonas(personas) {
   const filas = [];
 
   ordenarPorBloqueYNombre(personas).forEach(persona => {
-    const bloquePersona = persona.bloque || '';
+    const bloquePersona = grupoBloquePersona(persona);
     if (bloquePersona !== bloqueActual) {
       bloqueActual = bloquePersona;
       filas.push(filaSeparadorBloque(bloquePersona, 13));
@@ -419,7 +429,7 @@ function renderizarTablaPersonas(personas) {
         <td class="td-nombre col-fija" data-label="Nombre Completo">${persona.nombres} ${persona.apellido_paterno} ${persona.apellido_materno || ''}
           ${esIntegranteNuevo(persona.fecha_ingreso) ? '<span class="badge bg-success ms-1">Nuevo</span>' : ''}</td>
         <td class="col-fija-2" data-label="RUT">${persona.rut || ''}</td>
-        <td data-label="Bloque">${persona.bloque || ''}</td>
+        <td data-label="Bloque">${celdaBloquePersona(persona)}</td>
         <td data-label="Sexo">${persona.sexo || ''}</td>
         <td data-label="Email">${escaparHtml(persona.email || '')}</td>
         <td data-label="Teléfono">${persona.telefono || ''}</td>
@@ -526,7 +536,7 @@ function renderizarTablaRetirados() {
   const filas = [];
 
   ordenarPorBloqueYNombre(retirados).forEach(persona => {
-    const bloquePersona = persona.bloque || '';
+    const bloquePersona = grupoBloquePersona(persona);
     if (bloquePersona !== bloqueActual) {
       bloqueActual = bloquePersona;
       filas.push(filaSeparadorBloque(bloquePersona, columnas));

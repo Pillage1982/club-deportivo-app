@@ -1,7 +1,7 @@
 'use strict';
 
 const db = require('../config/db');
-const { CATEGORIAS_EXCLUIDAS } = require('../utils/formacionRules');
+const { CATEGORIAS_EXCLUIDAS, sqlNoPorAsignar } = require('../utils/formacionRules');
 const { FORMACION_USAR_PUNTAJE_TEMPORADA_DESDE } = require('../utils/estatutoGdcRules');
 const marcadoresExclusion = CATEGORIAS_EXCLUIDAS.map(() => '?').join(',');
 
@@ -35,6 +35,7 @@ exports.obtenerFormacionActual = callback => db.query(`
   WHERE p.activo=1 AND COALESCE(p.estado,'activo')='activo' AND COALESCE(p.es_honorario,0)=0
     AND p.bloque IS NOT NULL AND TRIM(p.bloque)<>''
     AND LOWER(TRIM(p.bloque)) NOT IN (${marcadoresExclusion})
+    AND ${sqlNoPorAsignar('p.bloque')}
   GROUP BY p.id,p.rut,p.nombres,p.apellido_paterno,p.apellido_materno,p.bloque,p.fecha_ingreso
   ORDER BY p.bloque, puntaje_utilizado DESC,p.fecha_ingreso ASC,p.apellido_paterno ASC,p.nombres ASC`,
   [FORMACION_USAR_PUNTAJE_TEMPORADA_DESDE, ...CATEGORIAS_EXCLUIDAS], callback);
@@ -45,6 +46,7 @@ exports.listarBloquesElegibles = callback => db.query(`
   WHERE activo=1 AND COALESCE(estado,'activo')='activo' AND COALESCE(es_honorario,0)=0
     AND bloque IS NOT NULL AND TRIM(bloque)<>''
     AND LOWER(TRIM(bloque)) NOT IN (${marcadoresExclusion})
+    AND ${sqlNoPorAsignar('bloque')}
   ORDER BY bloque`, CATEGORIAS_EXCLUIDAS, callback);
 
 exports.obtenerCandidatos = (bloque, callback) => db.query(`

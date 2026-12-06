@@ -20,6 +20,20 @@ function normalizarCategoria(valor) {
   return String(valor || '').trim().toLocaleLowerCase('es');
 }
 
+// "Nuevos por asignar": integrante nuevo guardado con dos opciones de bloque
+// ("Diablos/Osos") hasta que se le asigne uno. No entra a Formaciones.
+// "Figurines / X" es un bloque real, no un doble. Misma regla en
+// frontend/js/utils.js (esBloquePorAsignar).
+function esBloquePorAsignar(bloque) {
+  const texto = String(bloque || '').trim();
+  return texto.includes('/') && !/^figurines?\b/i.test(texto);
+}
+
+// Condición SQL equivalente (columna sin alias o con alias, p. ej. "p.bloque").
+function sqlNoPorAsignar(columna) {
+  return `NOT (${columna} LIKE '%/%' AND LOWER(TRIM(${columna})) NOT LIKE 'figurin%')`;
+}
+
 function esCategoriaExcluida(valor, esHonorario = false) {
   return Boolean(esHonorario) || CATEGORIAS_EXCLUIDAS.includes(normalizarCategoria(valor));
 }
@@ -28,5 +42,7 @@ module.exports = {
   CATEGORIAS_EXCLUIDAS,
   CATEGORIAS_HONORARIAS,
   CATEGORIAS_SOCIO_REDUCIDO,
-  esCategoriaExcluida
+  esCategoriaExcluida,
+  esBloquePorAsignar,
+  sqlNoPorAsignar
 };

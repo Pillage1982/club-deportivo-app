@@ -14,6 +14,21 @@ function escaparHtml(valor) {
 }
 
 // =====================================
+// NUEVOS POR ASIGNAR (bloque doble, p. ej. "Diablos/Osos")
+// =====================================
+// Un integrante nuevo que aún no tiene bloque definitivo se guarda con sus dos
+// opciones separadas por "/". Mientras tanto cuenta en "Nuevos por asignar"
+// (Integrantes, Dashboard, reportes) y no entra a Formaciones. "Figurines / X"
+// es un bloque real (subtipo de Figurines), no un doble.
+// Misma regla en backend/utils/formacionRules.js (esBloquePorAsignar).
+const GRUPO_NUEVOS_POR_ASIGNAR = 'Nuevos por asignar';
+
+function esBloquePorAsignar(bloque) {
+  const texto = String(bloque || '').trim();
+  return texto.includes('/') && !/^figurines?\b/i.test(texto);
+}
+
+// =====================================
 // NAVEGACION A FORMULARIOS (botón Editar de las tablas)
 // =====================================
 

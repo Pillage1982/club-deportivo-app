@@ -369,6 +369,7 @@ function personasDashboard() {
 
 function bloqueAsistenciaDashboard(bloque, esHonorario) {
   if (esBloqueExcluidoDashboard(bloque)) return FILA_SOCIOS_DASHBOARD;
+  if (esBloquePorAsignar(bloque)) return GRUPO_NUEVOS_POR_ASIGNAR;
   if (!bloque && Number(esHonorario) === 1) return FILA_SOCIOS_DASHBOARD;
   return bloque || 'Sin Bloque';
 }
@@ -392,10 +393,11 @@ function integrantesActivosPorBloqueDashboard() {
   return conteo;
 }
 
-// Bloques de baile en orden alfabético; la fila Socios al final.
+// Bloques de baile en orden alfabético; después "Nuevos por asignar" y la fila Socios al final.
 function ordenarBloquesDashboard(bloques) {
+  const peso = b => b === FILA_SOCIOS_DASHBOARD ? 2 : (b === GRUPO_NUEVOS_POR_ASIGNAR ? 1 : 0);
   return Array.from(new Set(bloques)).sort((a, b) =>
-    (a === FILA_SOCIOS_DASHBOARD) - (b === FILA_SOCIOS_DASHBOARD) ||
+    peso(a) - peso(b) ||
     a.localeCompare(b, 'es', { sensitivity: 'base' })
   );
 }
