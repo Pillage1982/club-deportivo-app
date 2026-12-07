@@ -1873,6 +1873,16 @@
         </div>
         <div class="modal-body">
           <div id="revisar_just_detalle" class="mb-3"></div>
+          <div id="revisar_just_vincular" class="mb-3 d-none">
+            <label for="revisar_just_evento" class="form-label" id="revisar_just_vincular_titulo">Vincular actividad</label>
+            <div class="input-group">
+              <select id="revisar_just_evento" class="form-select"></select>
+              <button type="button" class="btn btn-outline-primary" id="btn_vincular_justificacion" onclick="vincularActividadJustificacion()">
+                <i class="bi bi-link-45deg me-1"></i>Vincular
+              </button>
+            </div>
+            <div class="form-text" id="revisar_just_vincular_ayuda"></div>
+          </div>
           <div id="revisar_just_acciones">
             <div class="row g-2">
               <div class="col-md-5">

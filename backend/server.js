@@ -98,6 +98,10 @@ ejecutarMigraciones()
     app.listen(PORT, '0.0.0.0', () => {
       console.log(`Servidor corriendo en puerto ${PORT}`);
     });
+    // Cartas antiguas con la actividad escrita a mano: se vinculan a la única
+    // actividad de ese día (idempotente; en segundo plano).
+    require('./services/vinculoJustificacionService')
+      .vincularCartasSinActividad({ origen: 'inicio del servidor' });
   })
   .catch(err => {
     console.error('Error ejecutando migraciones:', err);

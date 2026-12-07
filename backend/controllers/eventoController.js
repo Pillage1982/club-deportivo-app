@@ -5,6 +5,14 @@ const multaModel = require('../models/multaModel');
 const puntajeModel = require('../models/puntajeModel');
 const multasConfig = require('../config/multas');
 const { notificarAusentesEvento } = require('../services/emailService');
+const { vincularCartasSinActividad } = require('../services/vinculoJustificacionService');
+
+// Cartas de justificación enviadas con la actividad escrita a mano para ese día:
+// ahora que la actividad existe, se vinculan si es la única del día.
+function vincularCartasDelDia(fecha, origen) {
+  const dia = String(fecha || '').substring(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dia)) vincularCartasSinActividad({ fecha: dia, origen });
+}
 
 // Categorías de actividad de la agrupación: ensayo, misa, reunión, presentación y otros.
 const tiposPermitidos = [
@@ -98,6 +106,7 @@ exports.crear = (req, res) => {
 
       }
 
+      vincularCartasDelDia(req.body.fecha, 'actividad creada');
       res.json({
         mensaje: 'Actividad creada'
       });
@@ -132,6 +141,7 @@ exports.actualizar = (req, res) => {
 
       }
 
+      vincularCartasDelDia(req.body.fecha, 'actividad actualizada');
       res.json({
         mensaje: 'Actividad actualizada'
       });

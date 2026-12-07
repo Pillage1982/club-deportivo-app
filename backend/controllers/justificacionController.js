@@ -145,8 +145,11 @@ exports.aprobar = async (req, res) => {
     }
 
     let mensaje = 'Justificación aprobada.';
+    if (r.vinculada) {
+      mensaje += ` Se vinculó a "${justificacion ? justificacion.evento : 'la actividad'}", la única actividad registrada ese día.`;
+    }
     if (r.sinEvento) {
-      mensaje += ' No estaba asociada a una actividad del sistema: no se modificó ninguna asistencia.';
+      mensaje += ' No quedó asociada a una actividad del sistema (ese día no hay una única actividad de esa categoría): no se modificó ninguna asistencia. Usa "Vincular actividad" para asociarla.';
     } else if (r.asistenciaAplicada) {
       mensaje += ' La asistencia quedó registrada como justificada y el puntaje se recalculará.';
     } else {
@@ -186,6 +189,59 @@ exports.rechazar = async (req, res) => {
   } catch (err) {
     console.error('Error rechazando justificación:', err);
     res.status(500).json({ mensaje: 'No se pudo rechazar la justificación' });
+  }
+};
+
+// =====================================
+// VINCULAR ACTIVIDAD (carta con la actividad escrita a mano)
+// =====================================
+// Cuando ese día hay varias actividades (o la fecha escrita no calza), la
+// directiva elige la actividad. Si la carta ya estaba aprobada, la asistencia
+// pasa a justificado/licencia y se recalcula el puntaje.
+
+exports.actividadesVinculables = async (req, res) => {
+  try {
+    const desde = await puntajeModel.obtenerInicioTemporadaVigente();
+    res.json({ desde, eventos: await justificacionModel.listarEventosVinculables(desde) });
+  } catch (err) {
+    console.error('Error listando actividades vinculables:', err);
+    res.status(500).json({ mensaje: 'Error al cargar las actividades' });
+  }
+};
+
+exports.vincularActividad = async (req, res) => {
+  const id = Number(req.params.id);
+  const eventoId = Number(req.body?.evento_id);
+  if (!eventoId) return res.status(400).json({ mensaje: 'Selecciona la actividad' });
+
+  try {
+    const desde = await puntajeModel.obtenerInicioTemporadaVigente();
+    const r = await justificacionModel.vincularActividadManual({ id, eventoId, desde });
+
+    switch (r.resultado) {
+      case 'no_encontrada': return res.status(404).json({ mensaje: 'Justificación no encontrada' });
+      case 'rechazada': return res.status(409).json({ mensaje: 'La justificación fue rechazada: no se vincula' });
+      case 'ya_vinculada': return res.status(409).json({ mensaje: 'La justificación ya fue aprobada con su actividad: no se puede cambiar' });
+      case 'misma': return res.status(409).json({ mensaje: 'La justificación ya está asociada a esa actividad' });
+      case 'evento_invalido': return res.status(409).json({ mensaje: 'Esa actividad no es de la temporada en curso' });
+      case 'duplicada':
+        return res.status(409).json({ mensaje: `El integrante ya tiene otra justificación pendiente o aprobada para esa actividad (folio ${emailService.formatearFolio(r.folio)}).` });
+      case 'asistio':
+        return res.status(409).json({ mensaje: `No se vinculó: su asistencia a esa actividad figura como "${String(r.estadoAsistencia || '').replace(/_/g, ' ')}".` });
+      default: break;
+    }
+
+    if (r.aplicada) {
+      puntajeModel.recalcularPuntajesAsistencia(r.persona_id)
+        .catch(err => console.error('Error recalculando puntaje tras vincular justificación:', err));
+    }
+
+    res.json({
+      mensaje: `Justificación vinculada a "${r.evento}".${r.aplicada ? ' La asistencia quedó registrada como justificada y el puntaje se recalculará.' : ''}`
+    });
+  } catch (err) {
+    console.error('Error vinculando justificación:', err);
+    res.status(500).json({ mensaje: 'No se pudo vincular la justificación' });
   }
 };
 

@@ -98,6 +98,12 @@ function actividadJustificacion(j) {
     : `${ETIQUETA_REFERENCIA_JUST[j.referencia] || 'Otro'}: ${j.referencia_otro || '—'} (${formatearFecha(j.fecha_actividad)})`;
 }
 
+// Carta no rechazada sin actividad del sistema (y sin otra carta suya para ese día):
+// su asistencia no cambia hasta vincularla.
+function sinActividadJust(j) {
+  return j.estado !== 'rechazada' && !j.evento_id && !Number(j.cubierta);
+}
+
 function badgeEstadoJustificacion(j) {
   if (j.estado === 'aprobada') {
     return crearBadge(`Aprobada · ${ETIQUETA_TIPO_JUST_ADMIN[j.estado_aplicado] || ''}`, 'bg-success');
@@ -111,7 +117,8 @@ function filtrarJustificaciones() {
   if (!texto) return cacheJustificaciones;
 
   return cacheJustificaciones.filter(j => [
-    nombreIntegranteJust(j), j.rut, actividadJustificacion(j), folioJustificacion(j.id), j.bloque
+    nombreIntegranteJust(j), j.rut, actividadJustificacion(j), folioJustificacion(j.id), j.bloque,
+    sinActividadJust(j) ? 'sin actividad' : ''
   ].some(v => String(v || '').toLowerCase().includes(texto)));
 }
 
@@ -141,7 +148,7 @@ function renderizarTablaJustificaciones() {
         <td>${escaparHtml(actividadJustificacion(j))}</td>
         <td>${motivoJustificacion(j)}${j.tiene_adjunto ? ' <i class="bi bi-paperclip" title="Con documento adjunto"></i>' : ''}</td>
         <td class="small">${escaparHtml(motivoCorto)}</td>
-        <td>${badgeEstadoJustificacion(j)}${j.origen === 'manual' ? ` ${crearBadge('Manual', 'bg-secondary')}` : ''}</td>
+        <td>${badgeEstadoJustificacion(j)}${j.origen === 'manual' ? ` ${crearBadge('Manual', 'bg-secondary')}` : ''}${sinActividadJust(j) ? ` ${crearBadge('Sin actividad', 'bg-warning text-dark')}` : ''}</td>
         <td class="text-nowrap">
           <button type="button" class="btn btn-sm ${j.estado === 'pendiente' ? 'btn-primary' : 'btn-outline-secondary'}" onclick="abrirRevisionJustificacion(${j.id})">
             <i class="bi bi-${j.estado === 'pendiente' ? 'pencil-square' : 'eye'}"></i> ${j.estado === 'pendiente' ? 'Revisar' : 'Ver'}
@@ -193,12 +200,97 @@ function abrirRevisionJustificacion(id) {
     </dl>
   `;
 
+  prepararVinculoJustificacion(j);
   document.getElementById('revisar_just_acciones').classList.toggle('d-none', !pendiente);
   document.getElementById('revisar_just_footer').classList.toggle('d-none', !pendiente);
   document.getElementById('revisar_just_estado').value = j.tipo_solicitado || 'justificado';
   document.getElementById('revisar_just_observacion').value = '';
 
   bootstrap.Modal.getOrCreateInstance(document.getElementById('modal_revisar_justificacion')).show();
+}
+
+// =====================================
+// VINCULAR ACTIVIDAD
+// =====================================
+// Cartas con la actividad escrita a mano: el sistema las vincula solo cuando ese
+// día hay una sola actividad de esa categoría. Si no, la directiva elige aquí la
+// actividad (también puede cambiarla mientras la carta está pendiente). Una carta
+// aprobada sin actividad, al vincularla, deja la asistencia como justificada.
+
+function cargarEventosVinculables() {
+  return fetch(`${API_URL}/justificaciones/actividades-vinculables`, { headers: getAuthHeaders() })
+    .then(async res => {
+      const data = await leerRespuestaJson(res);
+      if (!res.ok) throw new Error(data.mensaje || 'No se pudieron cargar las actividades');
+      return data.eventos || [];
+    });
+}
+
+function prepararVinculoJustificacion(j) {
+  const bloque = document.getElementById('revisar_just_vincular');
+  const visible = j.estado === 'pendiente' || (j.estado === 'aprobada' && sinActividadJust(j));
+  bloque.classList.toggle('d-none', !visible);
+  if (!visible) return;
+
+  document.getElementById('revisar_just_vincular_titulo').textContent = j.evento_id ? 'Cambiar actividad' : 'Vincular actividad';
+  document.getElementById('revisar_just_vincular_ayuda').textContent = j.evento_id
+    ? 'Solo si la carta habla de otra actividad.'
+    : (j.estado === 'aprobada'
+      ? 'Está aprobada pero sin actividad: al vincularla, la asistencia queda justificada y se recalcula el puntaje.'
+      : 'Ese día no hay una sola actividad de esa categoría: elige la actividad a la que corresponde la carta.');
+
+  const select = document.getElementById('revisar_just_evento');
+  select.innerHTML = '<option value="">Cargando…</option>';
+  cargarEventosVinculables()
+    .then(eventos => {
+      if (justificacionEnRevision !== j) return;
+      const fechaCarta = String(j.fecha_actividad || '').substring(0, 10);
+      // Primero las del día de la carta, luego el resto (más recientes primero).
+      const delDia = eventos.filter(e => String(e.fecha).substring(0, 10) === fechaCarta);
+      const resto = eventos.filter(e => !delDia.includes(e));
+      const opcion = e => `<option value="${e.id}"${Number(e.id) === Number(j.evento_id) ? ' selected' : ''}>${escaparHtml(e.nombre)} — ${formatearFechaHora(e.fecha)}</option>`;
+      select.innerHTML = '<option value="">Selecciona la actividad…</option>'
+        + (delDia.length ? `<optgroup label="Mismo día de la carta">${delDia.map(opcion).join('')}</optgroup>` : '')
+        + `<optgroup label="Temporada en curso">${resto.map(opcion).join('')}</optgroup>`;
+    })
+    .catch(err => {
+      select.innerHTML = '<option value="">No se pudieron cargar las actividades</option>';
+      mostrarAlerta(escaparHtml(obtenerMensajeError(err)), 'danger');
+    });
+}
+
+function vincularActividadJustificacion() {
+  const j = justificacionEnRevision;
+  const eventoId = Number(document.getElementById('revisar_just_evento').value);
+  if (!j) return;
+  if (!eventoId) {
+    mostrarAlerta('Selecciona la actividad a la que corresponde la carta.', 'warning');
+    return;
+  }
+
+  const boton = document.getElementById('btn_vincular_justificacion');
+  boton.disabled = true;
+
+  fetch(`${API_URL}/justificaciones/${j.id}/actividad`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ evento_id: eventoId })
+  })
+    .then(async res => {
+      const data = await leerRespuestaJson(res);
+      if (!res.ok) throw new Error(data.mensaje || 'No se pudo vincular la actividad');
+      return data;
+    })
+    .then(data => {
+      bootstrap.Modal.getInstance(document.getElementById('modal_revisar_justificacion'))?.hide();
+      mostrarAlerta(escaparHtml(data.mensaje), 'success');
+      cargarJustificaciones();
+      if (j.estado === 'aprobada' && typeof cargarAsistencias === 'function') cargarAsistencias();
+    })
+    .catch(err => {
+      mostrarAlerta(escaparHtml(obtenerMensajeError(err)), 'danger');
+    })
+    .finally(() => { boton.disabled = false; });
 }
 
 function resolverJustificacion(accion) {
