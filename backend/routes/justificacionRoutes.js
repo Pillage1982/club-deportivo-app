@@ -28,11 +28,14 @@ router.post(
   },
   controller.registrarManual
 );
+// Asociar una carta con la actividad escrita a mano a una actividad del sistema.
+router.get('/actividades-vinculables', controller.actividadesVinculables);
 router.get('/postulaciones', controller.listarPostulaciones);
 router.post('/postulaciones/:id/aceptar', controller.aceptarPostulacion);
 router.post('/postulaciones/:id/rechazar', controller.rechazarPostulacion);
 router.get('/:id/adjunto', controller.descargarAdjunto);
 router.post('/:id/aprobar', controller.aprobar);
 router.post('/:id/rechazar', controller.rechazar);
+router.patch('/:id/actividad', controller.vincularActividad);
 
 module.exports = router;

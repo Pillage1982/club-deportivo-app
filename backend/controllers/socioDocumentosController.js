@@ -222,6 +222,21 @@ exports.enviarJustificacion = async (req, res) => {
           mensaje: 'La fecha de la actividad debe ser hoy o posterior: las cartas se reciben solo hasta el cierre de asistencia (Art. 8.7).'
         });
       }
+
+      // Si ese día ya hay una (sola) actividad registrada de esa categoría, la carta
+      // se asocia a ella:
+      // sin vínculo, al aprobarla la asistencia seguiría "ausente".
+      const eventoDelDia = await justificacionModel.buscarEventoUnicoDelDia(fechaActividad, referencia);
+      if (eventoDelDia) {
+        evento = await justificacionModel.obtenerEventoJustificable(personaId, eventoDelDia);
+        if (!evento) {
+          descartarArchivo(req);
+          return res.status(409).json({
+            mensaje: 'Ese día ya hay una actividad registrada y ya no se puede justificar: la asistencia cerró (Art. 8.7 de los Estatutos) o ya enviaste una carta para ella.'
+          });
+        }
+        referencia = REFERENCIA_POR_TIPO_EVENTO[evento.tipo] || referencia;
+      }
     }
 
     const persona = await justificacionModel.obtenerDatosCarta(personaId);

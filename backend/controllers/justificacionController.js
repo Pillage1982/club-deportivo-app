@@ -145,8 +145,11 @@ exports.aprobar = async (req, res) => {
     }
 
     let mensaje = 'Justificación aprobada.';
+    if (r.vinculada) {
+      mensaje += ` Se vinculó a "${justificacion ? justificacion.evento : 'la actividad'}", la única actividad registrada ese día.`;
+    }
     if (r.sinEvento) {
-      mensaje += ' No estaba asociada a una actividad del sistema: no se modificó ninguna asistencia.';
+      mensaje += ' No quedó asociada a una actividad del sistema (ese día no hay una única actividad de esa categoría): no se modificó ninguna asistencia. Usa "Vincular actividad" para asociarla.';
     } else if (r.asistenciaAplicada) {
       mensaje += ' La asistencia quedó registrada como justificada y el puntaje se recalculará.';
     } else {
@@ -190,12 +193,64 @@ exports.rechazar = async (req, res) => {
 };
 
 // =====================================
+// VINCULAR ACTIVIDAD (carta con la actividad escrita a mano)
+// =====================================
+// Cuando ese día hay varias actividades (o la fecha escrita no calza), la
+// directiva elige la actividad. Si la carta ya estaba aprobada, la asistencia
+// pasa a justificado/licencia y se recalcula el puntaje.
+
+exports.actividadesVinculables = async (req, res) => {
+  try {
+    const desde = await puntajeModel.obtenerInicioTemporadaVigente();
+    res.json({ desde, eventos: await justificacionModel.listarEventosVinculables(desde) });
+  } catch (err) {
+    console.error('Error listando actividades vinculables:', err);
+    res.status(500).json({ mensaje: 'Error al cargar las actividades' });
+  }
+};
+
+exports.vincularActividad = async (req, res) => {
+  const id = Number(req.params.id);
+  const eventoId = Number(req.body?.evento_id);
+  if (!eventoId) return res.status(400).json({ mensaje: 'Selecciona la actividad' });
+
+  try {
+    const desde = await puntajeModel.obtenerInicioTemporadaVigente();
+    const r = await justificacionModel.vincularActividadManual({ id, eventoId, desde });
+
+    switch (r.resultado) {
+      case 'no_encontrada': return res.status(404).json({ mensaje: 'Justificación no encontrada' });
+      case 'rechazada': return res.status(409).json({ mensaje: 'La justificación fue rechazada: no se vincula' });
+      case 'ya_vinculada': return res.status(409).json({ mensaje: 'La justificación ya fue aprobada con su actividad: no se puede cambiar' });
+      case 'misma': return res.status(409).json({ mensaje: 'La justificación ya está asociada a esa actividad' });
+      case 'evento_invalido': return res.status(409).json({ mensaje: 'Esa actividad no es de la temporada en curso' });
+      case 'duplicada':
+        return res.status(409).json({ mensaje: `El integrante ya tiene otra justificación pendiente o aprobada para esa actividad (folio ${emailService.formatearFolio(r.folio)}).` });
+      case 'asistio':
+        return res.status(409).json({ mensaje: `No se vinculó: su asistencia a esa actividad figura como "${String(r.estadoAsistencia || '').replace(/_/g, ' ')}".` });
+      default: break;
+    }
+
+    if (r.aplicada) {
+      puntajeModel.recalcularPuntajesAsistencia(r.persona_id)
+        .catch(err => console.error('Error recalculando puntaje tras vincular justificación:', err));
+    }
+
+    res.json({
+      mensaje: `Justificación vinculada a "${r.evento}".${r.aplicada ? ' La asistencia quedó registrada como justificada y el puntaje se recalculará.' : ''}`
+    });
+  } catch (err) {
+    console.error('Error vinculando justificación:', err);
+    res.status(500).json({ mensaje: 'No se pudo vincular la justificación' });
+  }
+};
+
+// =====================================
 // JUSTIFICACIÓN MANUAL (multipart: adjunto opcional)
 // =====================================
 // Cartas que no llegan por el Portal (p. ej. al correo antiguo de la agrupación):
 // la directiva las ingresa y quedan aprobadas al tiro, con el mismo efecto que
-// aprobar una del Portal. Solo actividades de la temporada vigente y de hasta un
-// mes atrás (obtenerDesdeJustificacionManual).
+// aprobar una del Portal. Solo actividades de la temporada vigente.
 
 function descartarArchivo(req) {
   if (req.file) fs.unlink(req.file.path, () => {});
@@ -205,9 +260,8 @@ function textoLimpio(valor, max) {
   return String(valor ?? '').trim().substring(0, max);
 }
 
-async function desdeJustificacionManual() {
-  const inicioTemporada = await puntajeModel.obtenerInicioTemporadaVigente();
-  return justificacionModel.obtenerDesdeJustificacionManual(inicioTemporada);
+function desdeJustificacionManual() {
+  return puntajeModel.obtenerInicioTemporadaVigente();
 }
 
 exports.opcionesManual = async (req, res) => {
@@ -278,7 +332,7 @@ exports.registrarManual = async (req, res) => {
       if (!REFERENCIAS.includes(referencia)) return rechazar(400, 'Indica el tipo de actividad');
       if (!referenciaOtro) return rechazar(400, 'Indica el nombre de la actividad');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaActividad) || fechaActividad < desde) {
-        return rechazar(400, `La fecha de la actividad debe ser desde el ${desde.split('-').reverse().join('-')} (temporada en curso, máximo un mes atrás).`);
+        return rechazar(400, `La fecha de la actividad debe ser desde el ${desde.split('-').reverse().join('-')} (inicio de la temporada en curso).`);
       }
     }
 

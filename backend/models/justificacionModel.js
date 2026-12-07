@@ -2,6 +2,7 @@
 // justificación de inasistencia y postulaciones a bloques. Lo del socio siempre
 // filtra por su persona_id; la revisión (aprobar/rechazar) es solo del panel admin.
 const db = require('../config/db');
+const { EVENTO_PROVISIONAL_SQL } = require('../utils/estatutoGdcRules');
 
 function ejecutar(sql, params = []) {
   return new Promise((resolve, reject) => {
@@ -149,6 +150,17 @@ exports.listarJustificaciones = estado => {
            j.quien_entrega, (j.adjunto_path IS NOT NULL) AS tiene_adjunto,
            j.estado, j.estado_aplicado, j.observacion_directiva,
            j.revisado_en, j.email_enviado, j.creado_en, j.origen,
+           -- Sin actividad pero el integrante tiene otra carta (pendiente o
+           -- aprobada) vinculada a una actividad de ese día y de esa categoría:
+           -- ya está cubierta.
+           (j.evento_id IS NULL AND EXISTS (
+             SELECT 1 FROM justificaciones j2 JOIN eventos e2 ON e2.id = j2.evento_id
+             WHERE j2.persona_id = j.persona_id AND j2.id <> j.id
+               AND j2.estado IN ('pendiente', 'aprobada') AND DATE(e2.fecha) = j.fecha_actividad
+               AND (j.referencia = 'otro' OR e2.tipo = CASE j.referencia
+                 WHEN 'ensayo' THEN 'entrenamiento' WHEN 'misa' THEN 'misa'
+                 WHEN 'reunion' THEN 'reunion' WHEN 'salida' THEN 'partido' END)
+           )) AS cubierta,
            p.rut, p.nombres, p.apellido_paterno, p.apellido_materno, p.bloque,
            e.nombre AS evento, e.fecha AS fecha_evento,
            u.usuario AS revisado_por_usuario
@@ -239,6 +251,17 @@ exports.aprobarJustificacion = ({ id, estadoAplicado, observacion, usuarioId }) 
     if (!justificacion) return { commit: false, valor: { resultado: 'no_encontrada' } };
     if (justificacion.estado !== 'pendiente') return { commit: false, valor: { resultado: 'ya_revisada' } };
 
+    // Carta con la actividad escrita a mano: si ese día hay una sola actividad
+    // registrada, se vincula ahora (antes de aplicar la asistencia).
+    let vinculada = false;
+    if (!justificacion.evento_id) {
+      const eventoId = await eventoUnicoDeLaCarta(conn, justificacion.id);
+      if (eventoId && await vincularEnConn(conn, justificacion, eventoId) === 'vinculada') {
+        justificacion.evento_id = eventoId;
+        vinculada = true;
+      }
+    }
+
     const asistencia = justificacion.evento_id
       ? await aplicarJustificacionEnAsistencia(conn, {
         eventoId: justificacion.evento_id, personaId: justificacion.persona_id, estadoAplicado
@@ -258,6 +281,7 @@ exports.aprobarJustificacion = ({ id, estadoAplicado, observacion, usuarioId }) 
         resultado: 'aprobada',
         persona_id: justificacion.persona_id,
         sinEvento: !justificacion.evento_id,
+        vinculada,
         asistenciaAplicada: Boolean(asistencia && asistencia.estado === estadoAplicado),
         estadoAsistencia: asistencia ? asistencia.estado : null
       }
@@ -265,17 +289,179 @@ exports.aprobarJustificacion = ({ id, estadoAplicado, observacion, usuarioId }) 
   });
 
 // =====================================
-// ADMIN: justificación manual (cartas que llegan fuera del Portal, p. ej. al
-// correo antiguo de la agrupación). Solo temporada vigente y hasta un mes atrás.
+// Vincular cartas con la actividad escrita a mano ("la actividad no está en la
+// lista", evento_id NULL) a la actividad registrada en el sistema. Sin vínculo,
+// aprobarlas no cambia la asistencia y el integrante queda "ausente".
+// Automático cuando ese día hay UNA sola actividad (sin contar las provisionales
+// "Actividad AAAA-MM-DD"); con dos o más, la directiva la vincula a mano.
 // =====================================
 
-// Fecha más antigua justificable a mano: la mayor entre el inicio de la temporada
-// vigente y hoy menos un mes (CURDATE está en hora de Chile, db.js).
-exports.obtenerDesdeJustificacionManual = inicioTemporada =>
-  ejecutar(
-    "SELECT DATE_FORMAT(GREATEST(?, DATE_SUB(CURDATE(), INTERVAL 1 MONTH)), '%Y-%m-%d') AS desde",
-    [inicioTemporada]
-  ).then(rows => rows[0].desde);
+// La categoría que eligió el integrante debe calzar con el tipo de la actividad
+// ("Otros" calza con cualquiera): una carta de "Reunión" no se pega sola a la
+// única Misa del día; esa la vincula la directiva.
+// Las actividades del día, sin las provisionales; LIMIT 2 basta para saber si es única.
+const SQL_EVENTOS_DEL_DIA = `
+  SELECT e.id, e.tipo FROM eventos e
+  WHERE DATE(e.fecha) = ? AND e.nombre NOT REGEXP '${EVENTO_PROVISIONAL_SQL}'
+  LIMIT 2
+`;
+
+function eventoUnicoCompatible(rows, referencia) {
+  if (rows.length !== 1) return null;
+  const tipo = { ensayo: 'entrenamiento', misa: 'misa', reunion: 'reunion', salida: 'partido' }[referencia];
+  return referencia === 'otro' || rows[0].tipo === tipo ? rows[0].id : null;
+}
+
+async function eventoUnicoDeLaCarta(conn, justificacionId) {
+  const [cartas] = await conn.query(
+    "SELECT DATE_FORMAT(fecha_actividad, '%Y-%m-%d') AS fecha, referencia FROM justificaciones WHERE id = ?",
+    [justificacionId]
+  );
+  if (!cartas.length) return null;
+  const [rows] = await conn.query(SQL_EVENTOS_DEL_DIA, [cartas[0].fecha]);
+  return eventoUnicoCompatible(rows, cartas[0].referencia);
+}
+
+// Deja la carta (bloqueada FOR UPDATE por quien llama) apuntando al evento, con la
+// fecha del evento. No vincula si el integrante ya tiene otra carta pendiente o
+// aprobada para ese evento: quedaría duplicada.
+async function vincularEnConn(conn, justificacion, eventoId) {
+  const [previas] = await conn.query(`
+    SELECT id FROM justificaciones
+    WHERE evento_id = ? AND persona_id = ? AND estado IN ('pendiente', 'aprobada') AND id <> ?
+    LIMIT 1 FOR UPDATE
+  `, [eventoId, justificacion.persona_id, justificacion.id]);
+  if (previas.length) return { resultado: 'duplicada', folio: previas[0].id };
+
+  await conn.query(`
+    UPDATE justificaciones j
+    JOIN eventos e ON e.id = ?
+    SET j.evento_id = e.id, j.fecha_actividad = DATE(e.fecha)
+    WHERE j.id = ?
+  `, [eventoId, justificacion.id]);
+  return 'vinculada';
+}
+
+// Id de la única actividad de ese día ('YYYY-MM-DD') si calza con la categoría
+// de la carta; null si hay 0 o varias, o si es de otro tipo.
+exports.buscarEventoUnicoDelDia = (fecha, referencia) =>
+  ejecutar(SQL_EVENTOS_DEL_DIA, [fecha]).then(rows => eventoUnicoCompatible(rows, referencia));
+
+// Vincula todas las cartas sin actividad (o solo las de `fecha`, 'YYYY-MM-DD') cuyo
+// día tiene una sola actividad; las aprobadas pasan a justificado/licencia en la
+// asistencia. Devuelve cuántas se vincularon y los persona_id cuya asistencia
+// cambió (para recalcular su puntaje). Idempotente.
+exports.vincularCartasSinActividad = async ({ fecha } = {}) => {
+  const candidatas = await ejecutar(`
+    SELECT j.id
+    FROM justificaciones j
+    JOIN eventos e ON DATE(e.fecha) = j.fecha_actividad
+      AND e.nombre NOT REGEXP '${EVENTO_PROVISIONAL_SQL}'
+    WHERE j.evento_id IS NULL AND j.estado IN ('pendiente', 'aprobada')
+      ${fecha ? 'AND j.fecha_actividad = ?' : ''}
+    GROUP BY j.id
+    HAVING COUNT(*) = 1
+  `, fecha ? [fecha] : []);
+  // eventoUnicoDeLaCarta revisa además que la categoría calce.
+
+  const personas = new Set();
+  let vinculadas = 0;
+
+  for (const { id } of candidatas) {
+    const r = await enTransaccion(async conn => {
+      const [filas] = await conn.query(
+        'SELECT id, persona_id, evento_id, estado, estado_aplicado FROM justificaciones WHERE id = ? FOR UPDATE',
+        [id]
+      );
+      const carta = filas[0];
+      if (!carta || carta.evento_id || !['pendiente', 'aprobada'].includes(carta.estado)) {
+        return { commit: false, valor: null };
+      }
+      const eventoId = await eventoUnicoDeLaCarta(conn, id);
+      if (!eventoId || await vincularEnConn(conn, carta, eventoId) !== 'vinculada') {
+        return { commit: false, valor: null };
+      }
+
+      let aplicada = false;
+      if (carta.estado === 'aprobada' && carta.estado_aplicado) {
+        const asistencia = await aplicarJustificacionEnAsistencia(conn, {
+          eventoId, personaId: carta.persona_id, estadoAplicado: carta.estado_aplicado
+        });
+        aplicada = Boolean(asistencia && asistencia.estado === carta.estado_aplicado);
+      }
+      return { commit: true, valor: { personaId: carta.persona_id, aplicada } };
+    });
+
+    if (r) {
+      vinculadas++;
+      if (r.aplicada) personas.add(r.personaId);
+    }
+  }
+
+  return { vinculadas, personas: [...personas] };
+};
+
+// Actividades a las que la directiva puede vincular una carta: desde el inicio de
+// la temporada vigente hasta 90 días adelante (igual que el Portal).
+exports.listarEventosVinculables = desde =>
+  ejecutar(`
+    SELECT e.id, e.nombre, e.tipo, e.fecha, COALESCE(e.finalizado, 0) AS finalizado
+    FROM eventos e
+    WHERE DATE(e.fecha) >= ? AND e.fecha < NOW() + INTERVAL 90 DAY
+      AND e.nombre NOT REGEXP '${EVENTO_PROVISIONAL_SQL}'
+    ORDER BY e.fecha DESC
+  `, [desde]);
+
+// Vínculo manual (varias actividades ese día, la fecha escrita estaba mal o la
+// carta habla de otra actividad). Si la
+// carta ya estaba aprobada, aplica la justificación en la asistencia; se deshace si
+// el integrante figura presente/atrasado/etc. en esa actividad.
+exports.vincularActividadManual = ({ id, eventoId, desde }) =>
+  enTransaccion(async conn => {
+    const [filas] = await conn.query(
+      'SELECT id, persona_id, evento_id, estado, estado_aplicado FROM justificaciones WHERE id = ? FOR UPDATE',
+      [id]
+    );
+    const carta = filas[0];
+    if (!carta) return { commit: false, valor: { resultado: 'no_encontrada' } };
+    if (carta.estado === 'rechazada') return { commit: false, valor: { resultado: 'rechazada' } };
+    // Una pendiente se puede cambiar de actividad (p. ej. se vinculó sola a la del
+    // día pero la carta habla de otra); una aprobada ya movió la asistencia.
+    if (carta.evento_id && carta.estado !== 'pendiente') return { commit: false, valor: { resultado: 'ya_vinculada' } };
+    if (Number(carta.evento_id) === eventoId) return { commit: false, valor: { resultado: 'misma' } };
+
+    const [eventos] = await conn.query(`
+      SELECT e.id, e.nombre FROM eventos e
+      WHERE e.id = ? AND DATE(e.fecha) >= ? AND e.fecha < NOW() + INTERVAL 90 DAY
+      LIMIT 1
+    `, [eventoId, desde]);
+    if (!eventos.length) return { commit: false, valor: { resultado: 'evento_invalido' } };
+
+    const vinculo = await vincularEnConn(conn, carta, eventoId);
+    if (vinculo !== 'vinculada') return { commit: false, valor: vinculo };
+
+    let aplicada = false;
+    if (carta.estado === 'aprobada' && carta.estado_aplicado) {
+      const asistencia = await aplicarJustificacionEnAsistencia(conn, {
+        eventoId, personaId: carta.persona_id, estadoAplicado: carta.estado_aplicado
+      });
+      if (!asistencia || asistencia.estado !== carta.estado_aplicado) {
+        return { commit: false, valor: { resultado: 'asistio', estadoAsistencia: asistencia && asistencia.estado } };
+      }
+      aplicada = true;
+    }
+
+    return {
+      commit: true,
+      valor: { resultado: 'vinculada', persona_id: carta.persona_id, evento: eventos[0].nombre, aplicada }
+    };
+  });
+
+// =====================================
+// ADMIN: justificación manual (cartas que llegan fuera del Portal, p. ej. al
+// correo antiguo de la agrupación). Toda la temporada vigente: antes era hasta un
+// mes atrás, pero cartas de octubre llegaban por correo en diciembre (dic-2026).
+// =====================================
 
 exports.listarIntegrantesJustificacionManual = () =>
   ejecutar(`

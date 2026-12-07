@@ -644,7 +644,7 @@
             (solo se reciben hasta el cierre de asistencia, Art. 8.7). Al <strong>aprobar</strong>,
             la asistencia de esa actividad queda como justificada o licencia médica y se recalcula el puntaje. El integrante recibe un aviso por correo.
             Las cartas que llegan por otra vía (p. ej. el correo antiguo de la agrupación) se ingresan con
-            <strong>Registrar manual</strong>: quedan aprobadas al tiro (solo temporada en curso y hasta un mes atrás).
+            <strong>Registrar manual</strong>: quedan aprobadas al tiro (solo temporada en curso).
           </div>
           <div class="row g-2 mb-3 align-items-end">
             <div class="col-md-4 order-md-last text-md-end">
@@ -1873,6 +1873,16 @@
         </div>
         <div class="modal-body">
           <div id="revisar_just_detalle" class="mb-3"></div>
+          <div id="revisar_just_vincular" class="mb-3 d-none">
+            <label for="revisar_just_evento" class="form-label" id="revisar_just_vincular_titulo">Vincular actividad</label>
+            <div class="input-group">
+              <select id="revisar_just_evento" class="form-select"></select>
+              <button type="button" class="btn btn-outline-primary" id="btn_vincular_justificacion" onclick="vincularActividadJustificacion()">
+                <i class="bi bi-link-45deg me-1"></i>Vincular
+              </button>
+            </div>
+            <div class="form-text" id="revisar_just_vincular_ayuda"></div>
+          </div>
           <div id="revisar_just_acciones">
             <div class="row g-2">
               <div class="col-md-5">
@@ -1991,7 +2001,7 @@
             <p class="small text-muted mb-3">
               Para cartas recibidas fuera del Portal. Queda <strong>aprobada</strong> al guardar: la asistencia pasa a
               justificada o licencia médica, se borra la multa pendiente, se recalcula el puntaje y se le avisa al integrante por correo.
-              Solo actividades desde el <strong id="just_manual_desde">—</strong> (temporada en curso, máximo un mes atrás).
+              Solo actividades desde el <strong id="just_manual_desde">—</strong> (inicio de la temporada en curso).
             </p>
             <div class="row g-2">
               <div class="col-12">
