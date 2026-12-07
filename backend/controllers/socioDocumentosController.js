@@ -27,7 +27,6 @@ const REFERENCIA_POR_TIPO_EVENTO = {
   partido: 'salida'
 };
 
-const REFERENCIAS = ['ensayo', 'misa', 'reunion', 'salida', 'otro'];
 // Motivo de la inasistencia. Solo la licencia médica propone ese estado; el resto
 // se propone como justificado (la directiva decide al aprobar).
 const MOTIVOS = ['trabajo', 'licencia_medica', 'estudio', 'otro'];
@@ -186,58 +185,27 @@ exports.enviarJustificacion = async (req, res) => {
       }
     }
 
-    let evento = null;
-    let referencia;
-    let referenciaOtro = null;
-    let fechaActividad;
-
-    if (eventoId) {
-      // Art. 8.7: solo hasta el cierre de asistencia (10 min antes del inicio).
-      evento = await justificacionModel.obtenerEventoJustificable(personaId, eventoId);
-      if (!evento) {
-        descartarArchivo(req);
-        return res.status(409).json({
-          mensaje: 'Esta actividad ya no se puede justificar: la asistencia cerró (Art. 8.7 de los Estatutos) o ya enviaste una carta para ella.'
-        });
-      }
-      referencia = REFERENCIA_POR_TIPO_EVENTO[evento.tipo] || 'otro';
-      fechaActividad = String(evento.fecha).substring(0, 10);
-    } else {
-      // Actividad que no está en la lista (no registrada en el sistema).
-      referencia = body.referencia;
-      referenciaOtro = textoLimpio(body.referencia_otro, 150) || null;
-      fechaActividad = String(body.fecha_actividad || '');
-
-      if (!REFERENCIAS.includes(referencia)) {
-        descartarArchivo(req);
-        return res.status(400).json({ mensaje: 'Indica el tipo de actividad (ensayo, misa, reunión, presentación u otros)' });
-      }
-      if (!referenciaOtro) {
-        descartarArchivo(req);
-        return res.status(400).json({ mensaje: 'Indica el nombre de la actividad' });
-      }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaActividad) || fechaActividad < hoyChile()) {
-        descartarArchivo(req);
-        return res.status(400).json({
-          mensaje: 'La fecha de la actividad debe ser hoy o posterior: las cartas se reciben solo hasta el cierre de asistencia (Art. 8.7).'
-        });
-      }
-
-      // Si ese día ya hay una (sola) actividad registrada de esa categoría, la carta
-      // se asocia a ella:
-      // sin vínculo, al aprobarla la asistencia seguiría "ausente".
-      const eventoDelDia = await justificacionModel.buscarEventoUnicoDelDia(fechaActividad, referencia);
-      if (eventoDelDia) {
-        evento = await justificacionModel.obtenerEventoJustificable(personaId, eventoDelDia);
-        if (!evento) {
-          descartarArchivo(req);
-          return res.status(409).json({
-            mensaje: 'Ese día ya hay una actividad registrada y ya no se puede justificar: la asistencia cerró (Art. 8.7 de los Estatutos) o ya enviaste una carta para ella.'
-          });
-        }
-        referencia = REFERENCIA_POR_TIPO_EVENTO[evento.tipo] || referencia;
-      }
+    // Solo actividades del sistema (dic-2026): la opción "no está en la lista" se
+    // quitó porque esas cartas quedaban sin actividad y el integrante seguía
+    // "ausente" al aprobarlas.
+    if (!eventoId) {
+      descartarArchivo(req);
+      return res.status(400).json({
+        mensaje: 'Elige la actividad de la lista. Si no aparece, avisa a secretaría para que la registre.'
+      });
     }
+
+    // Art. 8.7: solo hasta el cierre de asistencia (10 min antes del inicio).
+    const evento = await justificacionModel.obtenerEventoJustificable(personaId, eventoId);
+    if (!evento) {
+      descartarArchivo(req);
+      return res.status(409).json({
+        mensaje: 'Esta actividad ya no se puede justificar: la asistencia cerró (Art. 8.7 de los Estatutos) o ya enviaste una carta para ella.'
+      });
+    }
+    const referencia = REFERENCIA_POR_TIPO_EVENTO[evento.tipo] || 'otro';
+    const referenciaOtro = null;
+    const fechaActividad = String(evento.fecha).substring(0, 10);
 
     const persona = await justificacionModel.obtenerDatosCarta(personaId);
     if (!persona) {
@@ -247,7 +215,7 @@ exports.enviarJustificacion = async (req, res) => {
 
     const folio = await justificacionModel.crearJustificacion({
       persona_id: personaId,
-      evento_id: evento ? evento.id : null,
+      evento_id: evento.id,
       referencia,
       referencia_otro: referenciaOtro,
       fecha_actividad: fechaActividad,

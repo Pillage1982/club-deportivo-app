@@ -250,29 +250,9 @@
           <div class="mb-3">
             <label for="just_evento" class="form-label">Actividad a la que no podrás asistir</label>
             <select id="just_evento" class="form-select" required></select>
-            <div id="just_sin_eventos" class="form-text d-none">
-              No hay actividades próximas abiertas para justificar. Si es una actividad que no aparece, elige "Otra actividad".
-            </div>
-          </div>
-
-          <div id="just_otro_campos" class="d-none">
-            <div class="mb-3">
-              <span class="form-label d-block">Tipo de actividad</span>
-              <div class="socio-opciones">
-                <label><input type="radio" name="just_referencia" value="ensayo"> Ensayo</label>
-                <label><input type="radio" name="just_referencia" value="misa"> Misa</label>
-                <label><input type="radio" name="just_referencia" value="reunion"> Reunión</label>
-                <label><input type="radio" name="just_referencia" value="salida"> Presentación</label>
-                <label><input type="radio" name="just_referencia" value="otro"> Otros</label>
-              </div>
-            </div>
-            <div class="mb-3">
-              <label for="just_referencia_otro" class="form-label">Nombre de la actividad</label>
-              <input type="text" id="just_referencia_otro" class="form-control" maxlength="150" placeholder="Ej: Misa aniversario">
-            </div>
-            <div class="mb-3">
-              <label for="just_fecha" class="form-label">Fecha de la actividad</label>
-              <input type="date" id="just_fecha" class="form-control">
+            <div class="form-text">
+              <span id="just_sin_eventos" class="d-none">No hay actividades próximas abiertas para justificar. </span>
+              Si la actividad no aparece en la lista, avisa a secretaría para que la registre.
             </div>
           </div>
 
@@ -615,7 +595,7 @@
 
   <script src="js/qrcode.min.js?v=1"></script>
   <script src="js/api.js?v=111"></script>
-  <script src="js/documentos.js?v=117"></script>
+  <script src="js/documentos.js?v=118"></script>
   <script src="js/main.js?v=115"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
 </body>
