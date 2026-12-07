@@ -342,11 +342,6 @@ async function vincularEnConn(conn, justificacion, eventoId) {
   return 'vinculada';
 }
 
-// Id de la única actividad de ese día ('YYYY-MM-DD') si calza con la categoría
-// de la carta; null si hay 0 o varias, o si es de otro tipo.
-exports.buscarEventoUnicoDelDia = (fecha, referencia) =>
-  ejecutar(SQL_EVENTOS_DEL_DIA, [fecha]).then(rows => eventoUnicoCompatible(rows, referencia));
-
 // Vincula todas las cartas sin actividad (o solo las de `fecha`, 'YYYY-MM-DD') cuyo
 // día tiene una sola actividad; las aprobadas pasan a justificado/licencia en la
 // asistencia. Devuelve cuántas se vincularon y los persona_id cuya asistencia

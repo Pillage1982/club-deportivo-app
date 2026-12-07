@@ -223,18 +223,15 @@ function prepararFormularioJustificacion() {
           ${ETIQUETA_REFERENCIA[e.referencia]} · ${formatearFechaHora(e.fecha)} · ${escaparHtml(e.nombre)}
         </option>`).join('')}
     </optgroup>` : ''}
-    <option value="otro">Otra actividad (no está en la lista)</option>
   `;
+  // Sin opción "Otra actividad (no está en la lista)" (dic-2026): esas cartas
+  // quedaban sin actividad del sistema y al aprobarlas el integrante seguía
+  // "ausente". Si la actividad no aparece, la directiva debe crearla.
 
   document.getElementById('just_sin_eventos').classList.toggle('d-none', eventos.length > 0);
-  document.getElementById('just_fecha').min = hoyIso();
 
   if (formularioJustificacionListo) return;
   formularioJustificacionListo = true;
-
-  select.addEventListener('change', () => {
-    document.getElementById('just_otro_campos').classList.toggle('d-none', select.value !== 'otro');
-  });
 
   const form = document.getElementById('form_justificacion');
   form.addEventListener('input', actualizarPreviewJustificacion);
@@ -248,15 +245,11 @@ function valorRadio(nombre) {
 function leerFormularioJustificacion() {
   const seleccion = document.getElementById('just_evento').value;
   const evento = datosDocumentos.eventos.find(e => String(e.id) === seleccion) || null;
-  const esOtra = seleccion === 'otro';
 
   return {
     seleccion,
     evento,
-    esOtra,
-    referencia: evento ? evento.referencia : (esOtra ? valorRadio('just_referencia') : ''),
-    referenciaOtro: document.getElementById('just_referencia_otro').value.trim(),
-    fecha: document.getElementById('just_fecha').value,
+    referencia: evento ? evento.referencia : '',
     motivoTipo: valorRadio('just_motivo_tipo'),
     condicion: valorRadio('just_condicion'),
     motivo: document.getElementById('just_motivo').value.trim(),
@@ -300,8 +293,6 @@ function actualizarPreviewJustificacion() {
   let actividad = '<span class="carta-vacio">(elige la actividad)</span>';
   if (f.evento) {
     actividad = `${escaparHtml(f.evento.nombre)} — ${formatearFechaHora(f.evento.fecha)}`;
-  } else if (f.esOtra) {
-    actividad = `${textoOVacio(f.referenciaOtro, '(nombre de la actividad)')} — ${f.fecha ? formatearFecha(f.fecha) : '<span class="carta-vacio">(fecha)</span>'}`;
   }
 
   document.getElementById('just_adjunto_ayuda').textContent = f.motivoTipo === 'licencia_medica'
@@ -337,13 +328,7 @@ function actualizarPreviewJustificacion() {
 }
 
 function validarJustificacion(f) {
-  if (!f.seleccion) return 'Elige la actividad a la que no podrás asistir';
-  if (f.esOtra) {
-    if (!f.referencia) return 'Indica el tipo de actividad (ensayo, misa, reunión, presentación u otros)';
-    if (!f.referenciaOtro) return 'Indica el nombre de la actividad';
-    if (!f.fecha) return 'Indica la fecha de la actividad';
-    if (f.fecha < hoyIso()) return 'La fecha debe ser hoy o posterior (Art. 8.7: solo hasta el cierre de asistencia)';
-  }
+  if (!f.evento) return 'Elige la actividad a la que no podrás asistir';
   if (!f.motivoTipo) return 'Indica el motivo: trabajo, licencia médica, estudio u otros';
   if (!f.condicion) return 'Indica tu condición (bailarín o socio)';
   if (f.motivo.length < 10) return 'Explica el motivo de tu inasistencia (mínimo 10 caracteres)';
@@ -368,13 +353,7 @@ function enviarJustificacion() {
   archivoParaEnviar('just_adjunto')
     .then(archivo => {
       const datos = new FormData();
-      if (f.evento) {
-        datos.append('evento_id', f.evento.id);
-      } else {
-        datos.append('referencia', f.referencia);
-        datos.append('referencia_otro', f.referenciaOtro);
-        datos.append('fecha_actividad', f.fecha);
-      }
+      datos.append('evento_id', f.evento.id);
       datos.append('motivo_tipo', f.motivoTipo);
       datos.append('condicion', f.condicion);
       datos.append('motivo', f.motivo);
@@ -396,7 +375,6 @@ function enviarJustificacion() {
     .then(data => {
       document.getElementById('form_justificacion').reset();
       delete archivosEnMemoria.just_adjunto;
-      document.getElementById('just_otro_campos').classList.add('d-none');
       volverMenuDocumentos();
       document.getElementById('docs_respuesta').innerHTML =
         alertaDocumentos(data.correoEnviado ? 'success' : 'warning', data.mensaje);
