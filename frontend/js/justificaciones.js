@@ -338,8 +338,7 @@ function resolverJustificacion(accion) {
 // JUSTIFICACIÓN MANUAL
 // =====================================
 // Cartas que llegan fuera del Portal (correo antiguo de la agrupación). El backend
-// la deja aprobada al guardar; solo ofrece actividades de la temporada en curso y
-// de hasta un mes atrás.
+// la deja aprobada al guardar; solo ofrece actividades de la temporada en curso.
 
 let integrantesJustManual = [];
 let justManualConfigurado = false;

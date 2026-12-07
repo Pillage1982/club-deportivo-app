@@ -459,16 +459,9 @@ exports.vincularActividadManual = ({ id, eventoId, desde }) =>
 
 // =====================================
 // ADMIN: justificación manual (cartas que llegan fuera del Portal, p. ej. al
-// correo antiguo de la agrupación). Solo temporada vigente y hasta un mes atrás.
+// correo antiguo de la agrupación). Toda la temporada vigente: antes era hasta un
+// mes atrás, pero cartas de octubre llegaban por correo en diciembre (dic-2026).
 // =====================================
-
-// Fecha más antigua justificable a mano: la mayor entre el inicio de la temporada
-// vigente y hoy menos un mes (CURDATE está en hora de Chile, db.js).
-exports.obtenerDesdeJustificacionManual = inicioTemporada =>
-  ejecutar(
-    "SELECT DATE_FORMAT(GREATEST(?, DATE_SUB(CURDATE(), INTERVAL 1 MONTH)), '%Y-%m-%d') AS desde",
-    [inicioTemporada]
-  ).then(rows => rows[0].desde);
 
 exports.listarIntegrantesJustificacionManual = () =>
   ejecutar(`

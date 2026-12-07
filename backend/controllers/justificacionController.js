@@ -250,8 +250,7 @@ exports.vincularActividad = async (req, res) => {
 // =====================================
 // Cartas que no llegan por el Portal (p. ej. al correo antiguo de la agrupación):
 // la directiva las ingresa y quedan aprobadas al tiro, con el mismo efecto que
-// aprobar una del Portal. Solo actividades de la temporada vigente y de hasta un
-// mes atrás (obtenerDesdeJustificacionManual).
+// aprobar una del Portal. Solo actividades de la temporada vigente.
 
 function descartarArchivo(req) {
   if (req.file) fs.unlink(req.file.path, () => {});
@@ -261,9 +260,8 @@ function textoLimpio(valor, max) {
   return String(valor ?? '').trim().substring(0, max);
 }
 
-async function desdeJustificacionManual() {
-  const inicioTemporada = await puntajeModel.obtenerInicioTemporadaVigente();
-  return justificacionModel.obtenerDesdeJustificacionManual(inicioTemporada);
+function desdeJustificacionManual() {
+  return puntajeModel.obtenerInicioTemporadaVigente();
 }
 
 exports.opcionesManual = async (req, res) => {
@@ -334,7 +332,7 @@ exports.registrarManual = async (req, res) => {
       if (!REFERENCIAS.includes(referencia)) return rechazar(400, 'Indica el tipo de actividad');
       if (!referenciaOtro) return rechazar(400, 'Indica el nombre de la actividad');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaActividad) || fechaActividad < desde) {
-        return rechazar(400, `La fecha de la actividad debe ser desde el ${desde.split('-').reverse().join('-')} (temporada en curso, máximo un mes atrás).`);
+        return rechazar(400, `La fecha de la actividad debe ser desde el ${desde.split('-').reverse().join('-')} (inicio de la temporada en curso).`);
       }
     }
 
