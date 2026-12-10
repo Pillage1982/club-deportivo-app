@@ -5,6 +5,7 @@ const controller = require('../controllers/pagoController');
 const authMiddleware = require('../middleware/authMiddleware');
 const roleMiddleware = require('../middleware/roleMiddleware');
 const uploadComprobante = require('../middleware/uploadComprobante');
+const uploadJustificativo = require('../middleware/uploadJustificativo');
 const fs = require('fs');
 
 // Comprobante opcional (imagen o PDF) en el campo 'comprobante'. Verifica la firma
@@ -91,6 +92,40 @@ router.get(
   authMiddleware,
   roleMiddleware('admin', 'tesorero'),
   controller.descargarDeposito
+);
+
+// Reemplazar el archivo de un comprobante enviado desde el Portal (p. ej. el socio
+// subió una imagen equivocada). Queda en uploads/comprobantes_deposito, igual que
+// los del Portal, y los pagos que usaban el archivo anterior pasan al nuevo.
+function recibirArchivoDeposito(req, res, next) {
+  uploadJustificativo.comprobantesDeposito.single('comprobante')(req, res, async (err) => {
+    if (err) {
+      const mensaje = err.code === 'LIMIT_FILE_SIZE'
+        ? 'El archivo supera los 5 MB'
+        : (err.message || 'No se pudo subir el archivo');
+      return res.status(400).json({ mensaje });
+    }
+    if (!req.file) return res.status(400).json({ mensaje: 'Seleccione el archivo del comprobante' });
+
+    res.on('finish', () => {
+      if (res.statusCode >= 400) fs.unlink(req.file.path, () => {});
+    });
+
+    const firmaValida = await uploadJustificativo.verificarFirmaArchivo(req.file.path, req.file.mimetype)
+      .catch(() => false);
+    if (!firmaValida) {
+      return res.status(400).json({ mensaje: 'El archivo no corresponde a una imagen o PDF válido' });
+    }
+    next();
+  });
+}
+
+router.post(
+  '/depositos/:id/archivo',
+  authMiddleware,
+  roleMiddleware('admin', 'tesorero'),
+  recibirArchivoDeposito,
+  controller.reemplazarArchivoDeposito
 );
 
 // Reparto de un comprobante: ver sus asignaciones, aprobar/rechazar y confirmar

@@ -3,7 +3,7 @@
 // SERVICE WORKER — NexoComunidad PWA
 // =====================================
 
-const CACHE_STATIC  = 'nexo-static-v138';
+const CACHE_STATIC  = 'nexo-static-v139';
 const CACHE_API     = 'nexo-api-v134';
 
 const LOCAL_ASSETS = [
