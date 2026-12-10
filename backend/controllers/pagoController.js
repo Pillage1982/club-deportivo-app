@@ -6,6 +6,7 @@
 
 const { rutaUpload, enviarArchivoSubido } = require('../config/uploads');
 const fs           = require('fs');
+const crypto       = require('crypto');
 const pagoModel    = require('../models/pagoModel');
 const uploadComprobante = require('../middleware/uploadComprobante');
 const personaModel = require('../models/personaModel');
@@ -642,6 +643,37 @@ exports.listarDepositosPendientesPersona = (req, res) => {
   comprobanteDepositoModel.listarPendientesPersona(Number(req.params.personaId))
     .then(filas => res.json(filas))
     .catch(error => responderError(res, error, 'No se pudieron obtener los comprobantes del integrante'));
+};
+
+// Reemplazar el archivo de un depósito del Portal. El archivo anterior se conserva
+// en el servidor (no se borra) por si hubo un error al elegir el nuevo.
+function hashArchivo(ruta) {
+  return new Promise((resolve, reject) => {
+    const h = crypto.createHash('sha256');
+    fs.createReadStream(ruta)
+      .on('error', reject)
+      .on('data', d => h.update(d))
+      .on('end', () => resolve(h.digest('hex')));
+  });
+}
+
+exports.reemplazarArchivoDeposito = async (req, res) => {
+  try {
+    const deposito = await comprobanteDepositoModel.obtenerPorId(Number(req.params.id));
+    if (!deposito) return res.status(404).json({ mensaje: 'Comprobante no encontrado' });
+
+    const rutaNueva = `comprobantes_deposito/${req.file.filename}`;
+    const hash = await hashArchivo(req.file.path);
+    const pagos = await comprobanteDepositoModel.reemplazarArchivo(deposito.id, deposito.adjunto_path, rutaNueva, hash);
+
+    res.json({
+      mensaje: pagos
+        ? `Comprobante reemplazado. También se actualizó en ${pagos} pago(s) que lo usaban.`
+        : 'Comprobante reemplazado'
+    });
+  } catch (error) {
+    responderError(res, error, 'No se pudo reemplazar el comprobante');
+  }
 };
 
 exports.descargarDeposito = (req, res) => {

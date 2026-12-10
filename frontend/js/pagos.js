@@ -602,7 +602,8 @@ function renderizarTablaPagos(pagos) {
       <td class="text-nowrap">
         ${pago.comprobante_path
           ? `<button type="button" class="btn btn-sm btn-outline-primary me-1" title="Ver comprobante" aria-label="Ver comprobante"
-               onclick="verComprobantePago(${Number(pago.id)})"><i class="bi bi-file-earmark-text"></i></button>`
+               onclick="verComprobantePago(${Number(pago.id)})"><i class="bi bi-file-earmark-text"></i></button><button type="button" class="btn btn-sm btn-outline-secondary me-1" title="Reemplazar comprobante" aria-label="Reemplazar comprobante"
+               onclick="reemplazarComprobantePago(${Number(pago.id)})"><i class="bi bi-arrow-repeat"></i></button>`
           : `<button type="button" class="btn btn-sm btn-outline-secondary me-1" title="Adjuntar comprobante" aria-label="Adjuntar comprobante"
                onclick="elegirComprobantePago(${Number(pago.id)})"><i class="bi bi-paperclip"></i></button>`}
         ${pago.referencia_externa || Number(pago.tiene_detalle) ? `
@@ -691,9 +692,19 @@ function abrirArchivoProtegido(url) {
     });
 }
 
-// Adjuntar comprobante a un pago ya registrado (sirve también para los vinculados
-// a cuotas, que no se pueden editar).
+// Adjuntar o reemplazar el comprobante de un pago ya registrado (sirve también
+// para los vinculados a cuotas, que no se pueden editar). Al reemplazar, el
+// servidor borra el archivo anterior solo si se subió directo al pago (nunca el de
+// un depósito del Portal) y, si venía de un depósito, ese depósito vuelve a
+// "Por confirmar".
 let pagoComprobantePendiente = null;
+
+async function reemplazarComprobantePago(id) {
+  const confirmado = await confirmarAccion(
+    '¿Reemplazar el comprobante de este pago? El archivo actual se cambia por el que elijas. Si venía de un depósito enviado desde el Portal, ese depósito queda libre para usarse de nuevo.'
+  );
+  if (confirmado) elegirComprobantePago(id);
+}
 
 // Si el socio envió comprobantes desde el Portal que aún no se usan, se ofrecen en
 // un modal; si no hay ninguno, se abre directo el selector de archivo.
@@ -955,6 +966,8 @@ function renderizarTablaDepositos(depositos) {
       <td class="text-nowrap">
         <button type="button" class="btn btn-sm btn-outline-primary" title="Ver comprobante" aria-label="Ver comprobante"
           onclick="verComprobanteDeposito(${Number(d.id)})"><i class="bi bi-file-earmark-text"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-1" title="Reemplazar comprobante" aria-label="Reemplazar comprobante"
+          onclick="reemplazarArchivoDeposito(${Number(d.id)})"><i class="bi bi-arrow-repeat"></i></button>
         ${Number(d.total_asignaciones || 0) > 0
           ? `<button type="button" class="btn btn-sm btn-outline-secondary ms-1" title="Reparto" aria-label="Reparto"
                onclick="verRepartoDeposito(${Number(d.id)})"><i class="bi bi-people"></i></button>`
@@ -965,7 +978,59 @@ function renderizarTablaDepositos(depositos) {
   `).join('');
 }
 
+// Reemplazar el archivo que el socio envió desde el Portal. Los pagos que ya usan
+// ese comprobante pasan al archivo nuevo; montos, reparto y estado no cambian.
+let depositoArchivoPendiente = null;
+
+async function reemplazarArchivoDeposito(id) {
+  const confirmado = await confirmarAccion(
+    `¿Reemplazar el archivo del comprobante folio ${Number(id)}? Si ya se registró un pago con él, ese pago también mostrará el archivo nuevo. El monto, el reparto y el estado no cambian.`
+  );
+  if (!confirmado) return;
+  depositoArchivoPendiente = id;
+  const input = document.getElementById('deposito_archivo_reemplazar');
+  if (!input) return;
+  input.value = '';
+  input.click();
+}
+
+function configurarReemplazoArchivoDeposito() {
+  const input = document.getElementById('deposito_archivo_reemplazar');
+  if (!input || input.dataset.configurado) return;
+  input.dataset.configurado = '1';
+  input.addEventListener('change', () => {
+    const archivo = input.files[0];
+    const id = depositoArchivoPendiente;
+    depositoArchivoPendiente = null;
+    if (!archivo || !id) return;
+    if (archivo.size > 5 * 1024 * 1024) {
+      mostrarAlerta('El archivo supera los 5 MB', 'warning');
+      return;
+    }
+
+    const data = new FormData();
+    data.append('comprobante', archivo);
+    fetch(`${API_URL}/pagos/depositos/${id}/archivo`, {
+      method: 'POST',
+      headers: getAuthHeadersMultipart(),
+      body: data
+    })
+      .then(async res => {
+        const respuesta = await leerRespuestaJson(res);
+        if (!res.ok) throw new Error(respuesta.mensaje || 'No se pudo reemplazar el comprobante');
+        return respuesta;
+      })
+      .then(respuesta => {
+        mostrarAlerta(escaparHtml(respuesta.mensaje || 'Comprobante reemplazado'), 'success');
+        cargarTablaDepositos();
+        cargarTablaPagos();
+      })
+      .catch(err => mostrarAlerta(escaparHtml(obtenerMensajeError(err, 'No se pudo reemplazar el comprobante')), 'danger'));
+  });
+}
+
 function configurarFiltrosDepositos() {
+  configurarReemplazoArchivoDeposito();
   ['buscar_depositos', 'filtro_deposito_estado'].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;

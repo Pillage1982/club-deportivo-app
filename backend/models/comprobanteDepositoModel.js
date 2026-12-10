@@ -155,6 +155,20 @@ exports.vincularPago = (id, pagoId) =>
   ejecutar('UPDATE comprobantes_deposito SET pago_id = ? WHERE id = ? AND pago_id IS NULL', [pagoId, id])
     .then(result => result.affectedRows > 0);
 
+// Cambia el archivo del depósito y lo propaga a los pagos que usaban el anterior
+// (el pago guarda la misma ruta, no una copia). Devuelve cuántos pagos cambiaron.
+exports.reemplazarArchivo = async (id, rutaAnterior, rutaNueva, hash) => {
+  await ejecutar(
+    'UPDATE comprobantes_deposito SET adjunto_path = ?, hash_archivo = ? WHERE id = ?',
+    [rutaNueva, hash, id]
+  );
+  const result = await ejecutar(
+    'UPDATE pagos SET comprobante_path = ? WHERE comprobante_path = ?',
+    [rutaNueva, rutaAnterior]
+  );
+  return result.affectedRows || 0;
+};
+
 // Al eliminar el pago o cambiarle el comprobante, el depósito vuelve a pendiente.
 exports.desvincularPago = pagoId =>
   ejecutar('UPDATE comprobantes_deposito SET pago_id = NULL WHERE pago_id = ?', [pagoId]);
