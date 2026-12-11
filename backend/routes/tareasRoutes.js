@@ -5,5 +5,6 @@ const router = express.Router();
 const tareasController = require('../controllers/tareasController');
 
 router.get('/cumpleanos', tareasController.enviarCumpleanos);
+router.get('/activacion-portal', tareasController.enviarAvisosActivacion);
 
 module.exports = router;

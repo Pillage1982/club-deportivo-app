@@ -66,20 +66,31 @@ function crearTransporter(authOverride) {
 // Ahora los avisos pasan por UNA fila global, con UNA conexión reutilizada y un
 // máximo por minuto (EMAIL_MASIVO_POR_MINUTO, por defecto 30). Si el servidor
 // rechaza la cuenta se detiene la fila para no prolongar el bloqueo.
-let transporteMasivo = null;
+// Un transporte por buzón (la cuenta por defecto o, p. ej., secretaria@ para el
+// aviso de activación del Portal), cada uno con su propio límite por minuto.
+const transportesMasivos = new Map();
 
-function obtenerTransporteMasivo() {
-  if (!transporteMasivo) {
+function obtenerTransporteMasivo(auth) {
+  const credenciales = auth || authPorDefecto();
+  const clave = credenciales.user || '';
+  if (!transportesMasivos.has(clave)) {
     const porMinuto = Math.max(1, Number(process.env.EMAIL_MASIVO_POR_MINUTO) || 30);
-    transporteMasivo = nodemailer.createTransport(opcionesTransporte(authPorDefecto(), {
+    transportesMasivos.set(clave, nodemailer.createTransport(opcionesTransporte(credenciales, {
       pool: true,
       maxConnections: 1,
       maxMessages: 100,
       rateDelta: 60000,
       rateLimit: porMinuto
-    }));
+    })));
   }
-  return transporteMasivo;
+  return transportesMasivos.get(clave);
+}
+
+function cerrarTransporteMasivo(auth) {
+  const clave = (auth || authPorDefecto()).user || '';
+  const transporte = transportesMasivos.get(clave);
+  if (transporte) transporte.close();
+  transportesMasivos.delete(clave);
 }
 
 // Errores que indican que el servidor rechaza la cuenta o la IP: seguir
@@ -94,9 +105,9 @@ function esBloqueoSmtp(err) {
 const filaMasiva = [];
 let filaMasivaActiva = false;
 
-function encolarCorreoMasivo(opciones) {
+function encolarCorreoMasivo(opciones, auth) {
   return new Promise((resolve, reject) => {
-    filaMasiva.push({ opciones, resolve, reject });
+    filaMasiva.push({ opciones, auth, resolve, reject });
     procesarFilaMasiva();
   });
 }
@@ -109,20 +120,24 @@ async function procesarFilaMasiva() {
     while (filaMasiva.length > 0) {
       const tarea = filaMasiva.shift();
       try {
-        tarea.resolve(await obtenerTransporteMasivo().sendMail(tarea.opciones));
+        tarea.resolve(await obtenerTransporteMasivo(tarea.auth).sendMail(tarea.opciones));
       } catch (err) {
         tarea.reject(err);
 
         if (esBloqueoSmtp(err)) {
-          const descartados = filaMasiva.splice(0, filaMasiva.length);
+          // Solo se descarta lo pendiente de ese mismo buzón.
+          const usuario = (tarea.auth || authPorDefecto()).user;
+          const descartados = [];
+          for (let i = filaMasiva.length - 1; i >= 0; i--) {
+            if ((filaMasiva[i].auth || authPorDefecto()).user === usuario) {
+              descartados.unshift(filaMasiva.splice(i, 1)[0]);
+            }
+          }
           console.error(`[Email] Servidor SMTP rechazó la cuenta (${err.responseCode || err.code || 'sin código'}). Se detiene el envío masivo; ${descartados.length} correo(s) sin enviar.`);
           const errorBloqueo = new Error('Envío masivo detenido: el servidor SMTP rechazó la cuenta');
           errorBloqueo.code = 'EMASIVO_DETENIDO';
           descartados.forEach(t => t.reject(errorBloqueo));
-          if (transporteMasivo) {
-            transporteMasivo.close();
-            transporteMasivo = null;
-          }
+          cerrarTransporteMasivo(tarea.auth);
         }
       }
     }
@@ -131,7 +146,8 @@ async function procesarFilaMasiva() {
   }
 }
 
-// masivo: true → pasa por la fila de envío masivo (solo con la cuenta por defecto).
+// masivo: true → pasa por la fila de envío masivo (con la cuenta por defecto o con
+// `auth`, cada buzón con su propio límite por minuto).
 function enviarCorreo({ destinatario, asunto, cuerpo, cc, replyTo, adjuntos, remitente, auth, masivo }) {
   if (!emailConfigurado()) {
     console.warn('[Email] No configurado. Correo no enviado a:', destinatario);
@@ -148,7 +164,7 @@ function enviarCorreo({ destinatario, asunto, cuerpo, cc, replyTo, adjuntos, rem
     attachments: adjuntos || undefined
   };
 
-  if (masivo && !auth) return encolarCorreoMasivo(opciones);
+  if (masivo) return encolarCorreoMasivo(opciones, auth);
 
   return crearTransporter(auth).sendMail(opciones);
 }
@@ -940,7 +956,79 @@ function enviarSaludoCumpleanos(persona) {
   }).then(() => true);
 }
 
+// =====================================
+// AVISO DIARIO: ACTIVAR EL PERFIL DEL PORTAL
+// =====================================
+// A los integrantes activos que aún no crean su contraseña del Portal (pedido de la
+// directiva, dic-2026). Sale desde secretaria@ de verdad (su clave en
+// EMAIL_SECRETARIA_PASS, igual que el cumpleaños con presidencia@) y por la fila
+// masiva, para no superar el límite por minuto de Hostinger.
+const DIRECCION_SECRETARIA = () => process.env.EMAIL_SECRETARIA || 'secretaria@gdcayquina.cl';
+
+function avisoActivacionDisponible() {
+  return emailConfigurado() && Boolean(process.env.EMAIL_SECRETARIA_PASS);
+}
+
+// persona: { nombres, apellido_paterno, email }. Lanza el error del SMTP si falla.
+function enviarAvisoActivacionPortal(persona) {
+  if (!avisoActivacionDisponible() || !persona.email) return Promise.resolve(false);
+
+  const primerNombre = String(persona.nombres || '').trim().split(/\s+/)[0] || 'integrante';
+  const urlPortal = `${URL_APP()}/socio/login.html`;
+  const secretaria = DIRECCION_SECRETARIA();
+  const paso = (n, texto) => `
+    <tr>
+      <td style="vertical-align: top; width: 34px; padding: 6px 0;">
+        <span style="display: inline-block; width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 50%; background: #8b1a1a; color: #fff; font-weight: bold; font-size: 13px;">${n}</span>
+      </td>
+      <td style="padding: 6px 0;">${texto}</td>
+    </tr>`;
+
+  const cuerpo = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #222; font-size: 15px; line-height: 1.6;">
+      <img src="cid:logo-gdc" alt="GDC" width="72" style="display: block; border-radius: 50%; margin-bottom: 12px;">
+      <p>Hola ${escaparHtml(primerNombre)}:</p>
+      <p>Según nuestros registros, <strong>aún no has activado tu perfil</strong> en el Portal del Integrante de la
+        Gran Diablada Calameña. Activarlo es <strong>obligatorio</strong> para todos los integrantes: ahí se informan
+        tus cuotas, asistencia, puntaje, justificaciones y documentos.</p>
+      <p style="margin-bottom: 4px;"><strong>Cómo activarlo</strong> (unos 5 minutos, desde el celular, sin instalar nada):</p>
+      <table role="presentation" style="border-collapse: collapse; margin-bottom: 12px;">
+        ${paso(1, `Entra a <a href="${urlPortal}">${escaparHtml(urlPortal.replace(/^https?:\/\//, ''))}</a> y revisa que esté marcada la pestaña «Integrante».`)}
+        ${paso(2, 'En usuario escribe tu <strong>RUT con guion</strong>. Ejemplo: 12345678-9.')}
+        ${paso(3, 'En clave escribe tu <strong>RUT sin puntos ni guion</strong>. Ejemplo: 12345678K (si termina en K, escríbela al final).')}
+        ${paso(4, '<strong>Crea tu contraseña personal</strong>: al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo, y que no contenga tu RUT. Toca «Guardar contraseña».')}
+        ${paso(5, '<strong>Revisa y actualiza tus datos</strong> (celular, email, dirección) y guarda. ¡Listo!')}
+      </table>
+      <p style="margin: 20px 0;">
+        <a href="${urlPortal}" style="background: #8b1a1a; color: #fff; padding: 12px 22px; text-decoration: none; border-radius: 4px; display: inline-block;">
+          Activar mi perfil
+        </a>
+      </p>
+      <p style="background: #fff4e5; border-left: 4px solid #e65100; padding: 10px 14px;">
+        <strong>Importante:</strong> no activar tu perfil es un incumplimiento de tus deberes como integrante y
+        <strong>te expone a sanciones disciplinarias</strong> según los Estatutos de la agrupación.
+      </p>
+      <p>Si tienes problemas (por ejemplo, tu clave quedó bloqueada o tu RUT no es reconocido), escribe a
+        <a href="mailto:${escaparHtml(secretaria)}">${escaparHtml(secretaria)}</a>.</p>
+      <p>Este aviso se enviará todos los días hasta que actives tu perfil.</p>
+      <p style="margin-top: 20px;"><strong>Directiva</strong><br>Gran Diablada Calameña</p>
+    </div>
+  `;
+
+  return enviarCorreo({
+    remitente: `"Secretaría Gran Diablada Calameña" <${secretaria}>`,
+    auth: { user: secretaria, pass: process.env.EMAIL_SECRETARIA_PASS },
+    masivo: true,
+    destinatario: persona.email,
+    asunto: 'Activa tu perfil en el Portal del Integrante – Gran Diablada Calameña',
+    cuerpo,
+    adjuntos: [adjuntoLogo()]
+  }).then(() => true);
+}
+
 module.exports = {
+  avisoActivacionDisponible,
+  enviarAvisoActivacionPortal,
   notificarAusentesEvento,
   esBloqueoSmtp,
   enviarSaludoCumpleanos,

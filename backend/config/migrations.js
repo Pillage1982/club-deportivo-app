@@ -776,6 +776,25 @@ async function asegurarTablaAuditoria() {
 
 // Saludo de cumpleaños por correo: deja constancia de a quién se le envió este
 // año para no repetir el envío si el cron diario se ejecuta más de una vez.
+// Aviso diario "activa tu perfil del Portal": una fila por integrante y día, para no
+// repetirlo aunque el cron llame varias veces (y para no reintentar el mismo día un
+// correo que falló, p. ej. una dirección inválida).
+async function asegurarTablaAvisosActivacion() {
+  await ejecutar(`
+    CREATE TABLE IF NOT EXISTS avisos_activacion_portal (
+      id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+      persona_id  BIGINT NOT NULL,
+      fecha       DATE NOT NULL,
+      estado      ENUM('enviado', 'error') NOT NULL,
+      detalle     VARCHAR(255) NULL,
+      enviado_en  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_aviso_activacion_dia (persona_id, fecha),
+      KEY idx_aviso_activacion_fecha (fecha),
+      CONSTRAINT fk_aviso_activacion_persona FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE
+    )
+  `);
+}
+
 async function asegurarTablaEnviosCumpleanos() {
   await ejecutar(`
     CREATE TABLE IF NOT EXISTS envios_cumpleanos (
@@ -893,6 +912,7 @@ async function ejecutarMigraciones() {
   await asegurarTablaSolicitudesIngreso();
   await asegurarTablaAuditoria();
   await asegurarTablaEnviosCumpleanos();
+  await asegurarTablaAvisosActivacion();
   await asegurarTablaConfiguracion();
   await asegurarTablaCartasPermiso();
   await asegurarMotivosJustificacion();
