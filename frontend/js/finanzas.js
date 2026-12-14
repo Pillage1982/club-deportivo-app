@@ -36,6 +36,9 @@ function filtrarFinanzas(finanzas) {
   const estado =
     document.getElementById('filtro_finanzas_estado')?.value || '';
 
+  const integracion =
+    document.getElementById('filtro_finanzas_integracion')?.value || '';
+
   return finanzas.filter(finanza => {
     const nombreCompleto = normalizarTextoPago([
       finanza.nombres,
@@ -55,7 +58,11 @@ function filtrarFinanzas(finanzas) {
       (estado === 'al_dia' && deudaActual === 0) ||
       (estado === 'a_favor' && deudaActual < 0);
 
-    return coincideBusqueda && coincideEstado;
+    const coincideIntegracion =
+      !integracion ||
+      (integracion === 'no_aplica' ? !finanza.integracion_estado : finanza.integracion_estado === integracion);
+
+    return coincideBusqueda && coincideEstado && coincideIntegracion;
   });
 }
 
@@ -67,7 +74,7 @@ function renderizarTablaFinanzas(finanzas) {
   if (!finanzas.length) {
     tabla.innerHTML = `
       <tr>
-        <td colspan="${multasHabilitadas() ? 6 : 5}" class="text-center text-muted">
+        <td colspan="${multasHabilitadas() ? 7 : 6}" class="text-center text-muted">
           No hay integrantes para los filtros seleccionados
         </td>
       </tr>
@@ -82,6 +89,7 @@ function renderizarTablaFinanzas(finanzas) {
       <td>${formatearMonto(finanza.total_cuotas)}</td>
       <td>${formatearMonto(finanza.total_pagado)}</td>
       <td>${obtenerBadgeFinanciero(finanza.deuda_actual)}</td>
+      <td class="text-nowrap">${celdaIntegracion(finanza)}</td>
       <td class="text-center">
         <button type="button" class="btn btn-sm btn-outline-primary" title="Ver historial" aria-label="Ver historial"
           onclick="verHistorialFinanciero(${Number(finanza.id)})"><i class="bi bi-journal-text"></i></button>
@@ -103,6 +111,8 @@ function limpiarFiltrosFinanzas() {
 
   if (buscar) buscar.value = '';
   if (estado) estado.value = '';
+  const integracion = document.getElementById('filtro_finanzas_integracion');
+  if (integracion) integracion.value = '';
 
   aplicarFiltrosFinanzas();
 }
@@ -110,7 +120,8 @@ function limpiarFiltrosFinanzas() {
 function configurarFiltrosFinanzas() {
   [
     'buscar_finanzas',
-    'filtro_finanzas_estado'
+    'filtro_finanzas_estado',
+    'filtro_finanzas_integracion'
   ].forEach(id => {
     const elemento =
       document.getElementById(id);
@@ -196,6 +207,16 @@ function textoDeudaHistorialFinanciero(deuda) {
   return deuda === 0 ? 'Al día' : formatearMonto(deuda);
 }
 
+// Texto de la cuota de integración para la ficha (null si no aplica).
+function textoIntegracionHistorial(integracion) {
+  if (!integracion) return null;
+  if (integracion.estado === 'exenta') return 'Exenta';
+  if (integracion.estado === 'pagada') return `Pagada (${formatearMonto(integracion.pagado)})`;
+  return integracion.pagado > 0
+    ? `Debe ${formatearMonto(integracion.pendiente)} (abonado ${formatearMonto(integracion.pagado)})`
+    : `Debe ${formatearMonto(integracion.pendiente)}`;
+}
+
 function renderizarHistorialFinanciero(data) {
   const p = data.persona;
   document.getElementById('hf_nombre').textContent = nombreHistorialFinanciero(p);
@@ -216,7 +237,11 @@ function renderizarHistorialFinanciero(data) {
     + tarjeta('Pagado en cuotas', formatearMonto(r.total_pagado_cuotas))
     + tarjeta(r.deuda < 0 ? 'Saldo a favor' : 'Deuda', textoDeudaHistorialFinanciero(r.deuda),
       r.deuda > 0 ? 'text-danger' : (r.deuda < 0 ? 'text-primary' : 'text-success'))
-    + tarjeta('Pagos extra (trajes, etc.)', formatearMonto(r.total_pagos_extra));
+    + tarjeta('Pagos extra (trajes, etc.)', formatearMonto(r.total_pagos_extra))
+    + (data.integracion
+      ? tarjeta('Cuota integrante nuevo', textoIntegracionHistorial(data.integracion),
+        data.integracion.estado === 'pendiente' ? 'text-danger' : (data.integracion.estado === 'pagada' ? 'text-success' : 'text-muted'))
+      : '');
 
   const cuotas = cuotasHistorialFinanciero(data);
   document.getElementById('hf_cuotas').innerHTML = cuotas.length
@@ -272,6 +297,7 @@ async function exportarHistorialFinancieroExcel() {
     ['Pagado en cuotas', Number(r.total_pagado_cuotas)],
     [r.deuda < 0 ? 'Saldo a favor' : 'Deuda', Math.abs(Number(r.deuda))],
     ['Pagos extra', Number(r.total_pagos_extra)],
+    ...(data.integracion ? [['Cuota integrante nuevo', textoIntegracionHistorial(data.integracion)]] : []),
     ['Generado', `${_nombreOrg()} · ${_fechaHoy()}`]
   ].forEach(fila => hojaResumen.addRow(fila));
   _estilizarEncabezado(hojaResumen.getRow(1));
@@ -317,6 +343,7 @@ function exportarHistorialFinancieroPDF() {
     periodoHistorialFinanciero(data),
     `Total cuotas: ${formatearMonto(r.total_cuotas)}   ·   Pagado en cuotas: ${formatearMonto(r.total_pagado_cuotas)}   ·   `
       + `${r.deuda < 0 ? 'Saldo a favor' : 'Deuda'}: ${textoDeudaHistorialFinanciero(r.deuda)}   ·   Pagos extra: ${formatearMonto(r.total_pagos_extra)}`
+      + (data.integracion ? `   ·   Cuota integrante nuevo: ${textoIntegracionHistorial(data.integracion)}` : '')
   ], 14, 32);
 
   const estilos = {
@@ -343,4 +370,72 @@ function exportarHistorialFinancieroPDF() {
   });
 
   doc.save(archivoHistorialFinanciero(data, 'pdf'));
+}
+
+// =====================================
+// CUOTA DE INTEGRACIÓN (línea aparte de la deuda de cuotas)
+// =====================================
+function celdaIntegracion(finanza) {
+  const id = Number(finanza.id);
+  const boton = (accion, icono, titulo, clase) => `
+    <button type="button" class="btn btn-sm ${clase} ms-1" title="${titulo}" aria-label="${titulo}"
+      onclick="abrirCuotaIntegracion(${id}, '${accion}')"><i class="bi ${icono}"></i></button>`;
+
+  switch (finanza.integracion_estado) {
+    case 'pendiente':
+      return `<span class="badge bg-warning text-dark">Debe ${formatearMonto(finanza.integracion_pendiente)}</span>`
+        + boton('exentar', 'bi-slash-circle', 'Marcar exenta', 'btn-outline-secondary');
+    case 'pagada':
+      return '<span class="badge bg-success">Pagada</span>';
+    case 'exenta':
+      return '<span class="badge bg-secondary">Exenta</span>'
+        + boton('cobrar', 'bi-arrow-counterclockwise', 'Volver a cobrar', 'btn-outline-warning');
+    default:
+      return '<span class="text-muted">—</span>'
+        + boton('cobrar', 'bi-plus-circle', 'Cobrar cuota integrante nuevo', 'btn-outline-primary');
+  }
+}
+
+function abrirCuotaIntegracion(personaId, accion) {
+  const finanza = finanzasCargadas.find(f => Number(f.id) === Number(personaId));
+  const nombre = finanza ? escaparHtml(`${finanza.nombres} ${finanza.apellido_paterno}`) : 'el integrante';
+  document.getElementById('integracion_modal_persona').value = personaId;
+  document.getElementById('integracion_modal_accion').value = accion;
+  document.getElementById('integracion_modal_observacion').value = '';
+  document.getElementById('integracion_modal_requerido').classList.toggle('d-none', accion !== 'exentar');
+  document.getElementById('integracion_modal_texto').innerHTML = accion === 'exentar'
+    ? `<strong>${nombre}</strong> no pagará la cuota integrante nuevo (por ejemplo, un integrante antiguo que regresa).`
+    : `Se cobrará la cuota integrante nuevo a <strong>${nombre}</strong>. Aparecerá en su Portal y en la deuda como línea aparte.`;
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalCuotaIntegracion')).show();
+}
+
+function guardarCuotaIntegracion() {
+  const personaId = document.getElementById('integracion_modal_persona').value;
+  const accion = document.getElementById('integracion_modal_accion').value;
+  const observacion = document.getElementById('integracion_modal_observacion').value.trim();
+  if (accion === 'exentar' && !observacion) {
+    mostrarAlerta('Indique el motivo de la exención', 'warning');
+    return;
+  }
+
+  const btn = document.getElementById('btn_integracion_modal');
+  btn.disabled = true;
+  fetch(`${API_URL}/finanzas/integracion/${personaId}`, {
+    method: 'PATCH',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accion, observacion })
+  })
+    .then(async res => {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.mensaje || 'No se pudo guardar');
+      return data;
+    })
+    .then(data => {
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('modalCuotaIntegracion')).hide();
+      mostrarAlerta(data.mensaje, 'success');
+      cargarFinanzas();
+      if (typeof cargarDashboard === 'function') cargarDashboard();
+    })
+    .catch(err => mostrarAlerta(err.message, 'danger'))
+    .finally(() => { btn.disabled = false; });
 }

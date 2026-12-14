@@ -2,6 +2,7 @@
 const personaModel = require('../models/personaModel');
 const cuotaModel = require('../models/cuotaModel');
 const saldoFavorService = require('../services/saldoFavorService');
+const cuotaIntegracionModel = require('../models/cuotaIntegracionModel');
 const { periodosCuotasTemporadaVigente } = require('../utils/estatutoGdcRules');
 
 const {
@@ -198,7 +199,7 @@ function responderCreacionPersona(res, data) {
 
       personaModel.crearPersona(
         data,
-        (errCrear) => {
+        (errCrear, resultado) => {
           if (errCrear) {
             if (errCrear.code === 'ER_DUP_ENTRY') {
               return res.status(409).json({
@@ -211,6 +212,11 @@ function responderCreacionPersona(res, data) {
               mensaje: 'Error al crear integrante'
             });
           }
+
+          // Integrante nuevo (no reactivado): se le genera la cuota de integración.
+          // Si falla no se pierde el alta; tesorería puede generarla desde Finanzas.
+          cuotaIntegracionModel.generar(resultado.insertId, 'panel')
+            .catch(err => console.error('Error generando cuota de integración:', err));
 
           return res.json({
             mensaje: 'Integrante creado correctamente'

@@ -137,6 +137,7 @@
               <div class="card-body shadow-sm border-0">
                 <h5 class="card-title"><i class="bi bi-wallet2"></i> Deuda proyectada</h5>
                 <h2 id="deuda_total">$0</h2>
+                <div id="deuda_integracion" class="small d-none"></div>
               </div>
             </div>
           </div>
@@ -170,7 +171,7 @@
                     <td class="text-end" id="balance_pagos_socios">$0</td>
                   </tr>
                   <tr>
-                    <td>Pago Inscripción <small class="text-muted">(Nuevo Integrante)</small></td>
+                    <td>Cuota integrante nuevo</td>
                     <td class="text-end" id="balance_pagos_integracion">$0</td>
                   </tr>
                   <tr>
@@ -782,7 +783,7 @@
               <select id="filtro_pago_tipo" class="form-select">
                 <option value="">Todos</option>
                 <option value="cuota">Cuota mensual</option>
-                <option value="integracion">Cuota de integración</option>
+                <option value="integracion">Cuota integrante nuevo</option>
                 <option value="traje">Traje</option>
                 <option value="chaqueta">Chaqueta institucional</option>
                 <option value="otro">Otro</option>
@@ -972,6 +973,16 @@
                   <option value="a_favor">A favor</option>
                 </select>
               </div>
+              <div class="col-md-2">
+                <label for="filtro_finanzas_integracion" class="form-label">Cuota integrante nuevo</label>
+                <select id="filtro_finanzas_integracion" class="form-select">
+                  <option value="">Todas</option>
+                  <option value="pendiente">Pendiente</option>
+                  <option value="pagada">Pagada</option>
+                  <option value="exenta">Exenta</option>
+                  <option value="no_aplica">No aplica</option>
+                </select>
+              </div>
               <div class="col-md-2 d-flex align-items-end">
                 <button type="button" class="btn btn-outline-secondary w-100" onclick="limpiarFiltrosFinanzas()">Limpiar</button>
               </div>
@@ -997,6 +1008,7 @@
                     <th>Total Cuotas</th>
                     <th>Total Pagado</th>
                     <th>Deuda Actual</th>
+                    <th>Cuota integrante nuevo</th>
                     <th>Historial</th>
                   </tr>
                 </thead>
@@ -1478,7 +1490,7 @@
                   <label for="pago_tipo" class="form-label">Tipo de pago</label>
                   <select id="pago_tipo" class="form-select" onchange="actualizarTipoPago()">
                     <option value="cuota">Cuota mensual</option>
-                    <option value="integracion">Cuota de integración</option>
+                    <option value="integracion">Cuota integrante nuevo</option>
                     <option value="traje">Traje</option>
                     <option value="chaqueta">Chaqueta institucional</option>
                     <option value="otro">Otro</option>
@@ -1814,6 +1826,29 @@
   </div>
 
   <!-- Modal: Corregir fecha real del pago (recalcula el puntaje, no toca la caja) -->
+  <div class="modal fade" id="modalCuotaIntegracion" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="bi bi-person-plus me-2"></i>Cuota integrante nuevo</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="mb-2" id="integracion_modal_texto"></p>
+          <label for="integracion_modal_observacion" class="form-label">Motivo <span id="integracion_modal_requerido" class="text-danger">*</span></label>
+          <input type="text" id="integracion_modal_observacion" class="form-control" maxlength="255"
+            placeholder="Ej: reingreso de integrante antiguo">
+          <input type="hidden" id="integracion_modal_persona">
+          <input type="hidden" id="integracion_modal_accion">
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="button" class="btn btn-primary" id="btn_integracion_modal" onclick="guardarCuotaIntegracion()">Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="modal fade" id="modalCorregirFechaPago" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
       <div class="modal-content">

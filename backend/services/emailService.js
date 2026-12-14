@@ -740,13 +740,13 @@ function bloqueCuotaIntegracion() {
             ['Tipo de cuenta', cuenta.tipo_cuenta], ['N° de cuenta', cuenta.numero], ['Correo', cuenta.email]
           ].filter(([, v]) => v).map(([k, v]) => `<li><strong>${k}:</strong> ${escaparHtml(v)}</li>`).join('')}
         </ul>
-        <p style="margin: 8px 0 0;">En el comentario de la transferencia escribe tu nombre, RUT y "cuota de integración".
+        <p style="margin: 8px 0 0;">En el comentario de la transferencia escribe tu nombre, RUT y "cuota integrante nuevo".
         Después envía el comprobante desde el Portal → Documentos → "Enviar comprobante de depósito".</p>`
     : '<p style="margin: 8px 0 0;">Consulta con tesorería los datos para depositar.</p>';
 
   return `
       <div style="background: #fff8e1; border-left: 4px solid #f9a825; padding: 12px 16px; margin: 20px 0;">
-        <p style="margin: 0;"><strong>Cuota de integración: $${Number(cuotaIntegracion.monto).toLocaleString('es-CL')}</strong> (pago único)</p>
+        <p style="margin: 0;"><strong>Cuota integrante nuevo: $${Number(cuotaIntegracion.monto).toLocaleString('es-CL')}</strong> (pago único)</p>
         <p style="margin: 8px 0 0;">Todo nuevo integrante paga esta cuota una sola vez, además de las cuotas mensuales de la temporada.</p>
         ${datosCuenta}
       </div>`;

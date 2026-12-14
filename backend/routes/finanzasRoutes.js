@@ -20,4 +20,13 @@ router.get(
   controller.historialPersona
 );
 
+// Cuota de integración de un integrante: exentar (no la paga) o cobrar (quitar la
+// exención o generarla a quien no la tenía). Body { accion, observacion }.
+router.patch(
+  '/integracion/:persona_id',
+  authMiddleware,
+  roleMiddleware('admin', 'tesorero'),
+  controller.cambiarIntegracion
+);
+
 module.exports = router;

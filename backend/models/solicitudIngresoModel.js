@@ -3,6 +3,7 @@
 // Aprobar crea el integrante (o reactiva uno dado de baja) con esos datos; el resto
 // lo completa él en su primer ingreso al Portal.
 const db = require('../config/db');
+const cuotaIntegracionModel = require('./cuotaIntegracionModel');
 const { normalizarCelular, limpiarTexto } = require('../utils/validacionesPersona');
 
 // La ficha pública copia lo que tipeó el postulante tal cual; el panel, en cambio,
@@ -182,6 +183,8 @@ exports.aprobarSolicitud = ({ id, bloque, observacion, usuarioId }) =>
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURDATE(), 'activo', 0)
           `, valores);
           personaId = insert.insertId;
+          // Solo quien entra por primera vez (no un RUT que estaba dado de baja).
+          await cuotaIntegracionModel.generar(personaId, 'solicitud', conn);
         }
 
         await conn.query(`
@@ -201,15 +204,6 @@ exports.aprobarSolicitud = ({ id, bloque, observacion, usuarioId }) =>
       }
     });
   });
-
-// Entró por "Súmate a la promesa" y aún no tiene un pago tipo 'integracion':
-// el Portal le avisa la cuota de integración hasta que tesorería la registre.
-exports.debeCuotaIntegracion = personaId =>
-  ejecutar(`
-    SELECT
-      EXISTS (SELECT 1 FROM solicitudes_ingreso WHERE persona_id = ? AND estado = 'aprobada')
-      AND NOT EXISTS (SELECT 1 FROM pagos WHERE persona_id = ? AND tipo_pago = 'integracion') AS debe
-  `, [personaId, personaId]).then(rows => Boolean(Number(rows[0].debe)));
 
 exports.rechazarSolicitud = ({ id, observacion, usuarioId }) =>
   ejecutar(`

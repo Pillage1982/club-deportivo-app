@@ -198,7 +198,7 @@ function generarPdfFichaIngreso(s) {
   // Uso exclusivo GDC: pago de la cuota de inscripción (pago tipo 'integracion').
   doc.font('Helvetica-Bold').fontSize(10).fillColor(GRIS).text('USO EXCLUSIVO GDC', px(145), px(1100));
   y = px(1140);
-  etiqueta(doc, 'PAGO CUOTA INSCRIPCIÓN', 140, y, 400, { sinCaja: true, color: GRIS });
+  etiqueta(doc, 'CUOTA INTEGRANTE NUEVO', 140, y, 400, { sinCaja: true, color: GRIS });
   etiqueta(doc, 'SI', 410, y, 440, { sinCaja: true, color: GRIS });
   casilla(doc, 445, y, 505, s.persona_id && Number(s.pago_integracion));
   etiqueta(doc, 'NO', 625, y, 660, { sinCaja: true, color: GRIS });

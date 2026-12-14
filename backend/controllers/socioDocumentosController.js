@@ -10,11 +10,10 @@ const justificacionModel = require('../models/justificacionModel');
 const comprobanteDepositoModel = require('../models/comprobanteDepositoModel');
 const comprobanteAsignacionModel = require('../models/comprobanteAsignacionModel');
 const puntajeModel = require('../models/puntajeModel');
-const solicitudIngresoModel = require('../models/solicitudIngresoModel');
 const cartaPermisoModel = require('../models/cartaPermisoModel');
 const { aniosDesdeFundacion } = require('../services/cartaPermisoPdf');
 const cuentaDeposito = require('../config/cuentaDeposito');
-const cuotaIntegracion = require('../config/cuotaIntegracion');
+const cuotaIntegracionModel = require('../models/cuotaIntegracionModel');
 const uploadJustificativo = require('../middleware/uploadJustificativo');
 const emailService = require('../services/emailService');
 
@@ -95,14 +94,14 @@ exports.datosFormularios = async (req, res) => {
   try {
     // "Mis envíos" muestra solo la temporada vigente
     const desde = await puntajeModel.obtenerInicioTemporadaVigente();
-    const [persona, eventos, bloques, justificaciones, postulaciones, comprobantes, debeIntegracion, cartasPermiso, integrantesActivos, menoresACargo] = await Promise.all([
+    const [persona, eventos, bloques, justificaciones, postulaciones, comprobantes, integracion, cartasPermiso, integrantesActivos, menoresACargo] = await Promise.all([
       justificacionModel.obtenerDatosCarta(personaId),
       justificacionModel.listarEventosJustificables(personaId),
       justificacionModel.listarBloques(),
       justificacionModel.listarJustificacionesSocio(personaId, desde),
       justificacionModel.listarPostulacionesSocio(personaId, desde),
       comprobanteDepositoModel.listarSocio(personaId, desde),
-      solicitudIngresoModel.debeCuotaIntegracion(personaId),
+      cuotaIntegracionModel.obtenerPorPersona(personaId),
       cartaPermisoModel.listarSocio(personaId, desde),
       cartaPermisoModel.contarIntegrantesActivos(),
       comprobanteAsignacionModel.menoresACargo(personaId)
@@ -133,7 +132,10 @@ exports.datosFormularios = async (req, res) => {
       comprobantes,
       menores_a_cargo: menoresACargo,
       cuenta_deposito: cuentaDeposito,
-      cuota_integracion: debeIntegracion ? { monto: cuotaIntegracion.monto } : null,
+      // Aviso mientras tenga saldo de la cuota de integración (no si está pagada o exenta)
+      cuota_integracion: integracion && integracion.estado === 'pendiente'
+        ? { monto: integracion.monto, pagado: integracion.pagado, pendiente: integracion.pendiente }
+        : null,
       cartas_permiso: cartasPermiso,
       // Para la vista previa: los valores definitivos se fijan al aprobar.
       carta_permiso: {

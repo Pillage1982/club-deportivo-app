@@ -527,17 +527,20 @@ function abrirDatosCuenta() {
   mostrarVistaDocumentos('docs_cuenta');
 }
 
-// Cuota de integración: solo llega para quienes ingresaron por solicitud y
-// aún no tienen el pago registrado por tesorería.
+// Cuota de integración: llega mientras el integrante tenga saldo pendiente de ella
+// (todo integrante nuevo, entre por el panel o por solicitud).
 function renderizarAvisoIntegracion() {
   const cuota = datosDocumentos.cuota_integracion;
+  const abono = cuota && Number(cuota.pagado) > 0
+    ? ` Llevas pagado ${formatearMonto(cuota.pagado)}; te falta ${formatearMonto(cuota.pendiente)}.`
+    : '';
   const html = cuota ? `
     <div class="alert alert-warning small mb-3">
       <i class="bi bi-info-circle-fill me-1"></i>
-      <strong>Cuota de integración: ${formatearMonto(cuota.monto)}</strong> (pago único).
+      <strong>Cuota integrante nuevo: ${formatearMonto(cuota.monto)}</strong> (pago único).${abono}
       Todo nuevo integrante la paga una sola vez, además de las cuotas mensuales de la temporada.
       Deposítala en la cuenta de la agrupación (en el comentario escribe
-      "cuota de integración") y envía el comprobante a tesorería.
+      "cuota integrante nuevo") y envía el comprobante a tesorería.
     </div>` : '';
   document.getElementById('docs_aviso_integracion').innerHTML = html;
   document.getElementById('cuenta_aviso_integracion').innerHTML = html;

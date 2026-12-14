@@ -73,6 +73,7 @@ function cargarInicio() {
       const deudaEl = document.getElementById('inicio_deuda');
       deudaEl.textContent = formatearMonto(finanzas.deuda_actual);
       deudaEl.style.color = finanzas.deuda_actual > 0 ? '#c0392b' : '#2e7d32';
+      mostrarIntegracionPendiente('inicio_integracion', finanzas.integracion);
 
       document.getElementById('inicio_puntaje').textContent = puntaje.puntaje_total;
       document.getElementById('inicio_posicion').textContent = puntaje.posicion
@@ -243,6 +244,15 @@ function mostrarTemporada(desde) {
   });
 }
 
+// Cuota de integración pendiente: línea aparte bajo la deuda (no suma a las cuotas).
+function mostrarIntegracionPendiente(id, integracion) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const pendiente = integracion && integracion.estado === 'pendiente' ? Number(integracion.pendiente) : 0;
+  el.classList.toggle('d-none', pendiente <= 0);
+  el.textContent = pendiente > 0 ? `+ ${formatearMonto(pendiente)} cuota integrante nuevo` : '';
+}
+
 // =====================================
 // FINANZAS
 // =====================================
@@ -258,6 +268,7 @@ function cargarFinanzas() {
         ? `${formatearMonto(-data.deuda_actual)} a favor`
         : formatearMonto(data.deuda_actual);
       deudaEl.style.color = data.deuda_actual > 0 ? '#c0392b' : '#2e7d32';
+      mostrarIntegracionPendiente('finanzas_integracion', data.integracion);
 
       const tablaCuotas = document.getElementById('tabla_finanzas_cuotas');
       tablaCuotas.innerHTML = data.cuotas.length
@@ -289,7 +300,7 @@ function cargarFinanzas() {
 // Pagos extra (integración, traje, chaqueta, otro) se muestran con su tipo; los de cuota,
 // con los meses que cubrieron.
 function descripcionPagoSocio(p) {
-  const tipos = { integracion: 'Cuota de integración', traje: 'Traje', chaqueta: 'Chaqueta institucional', otro: 'Otro' };
+  const tipos = { integracion: 'Cuota integrante nuevo', traje: 'Traje', chaqueta: 'Chaqueta institucional', otro: 'Otro' };
   if (p.tipo_pago && p.tipo_pago !== 'cuota') {
     const tipo = tipos[p.tipo_pago] || 'Otro';
     return p.detalle ? `${tipo} — ${p.detalle}` : tipo;
