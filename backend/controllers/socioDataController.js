@@ -2,6 +2,7 @@
 // puntaje del socio autenticado (req.socio.persona_id, ver authSocioMiddleware).
 // Ningún endpoint aquí acepta ni expone datos de otro persona_id.
 const socioDataModel = require('../models/socioDataModel');
+const cuotaIntegracionModel = require('../models/cuotaIntegracionModel');
 const puntajeModel = require('../models/puntajeModel');
 
 // Finanzas, asistencia y puntaje muestran solo la temporada vigente: todo se
@@ -61,14 +62,18 @@ exports.miFinanzas = (req, res) => {
           const totalCuotas = Number(resumen.total_cuotas) || 0;
           const totalPagado = Number(resumen.total_pagado) || 0;
 
-          res.json({
-            temporada_desde: desde,
-            deuda_actual: totalCuotas - totalPagado,
-            total_cuotas: totalCuotas,
-            total_pagado: totalPagado,
-            cuotas,
-            pagos
-          });
+          // Cuota de integración: línea aparte, no suma a deuda_actual
+          cuotaIntegracionModel.obtenerPorPersona(personaId)
+            .catch(errInt => { console.error('Error obteniendo cuota de integración:', errInt); return null; })
+            .then(integracion => res.json({
+              temporada_desde: desde,
+              deuda_actual: totalCuotas - totalPagado,
+              total_cuotas: totalCuotas,
+              total_pagado: totalPagado,
+              integracion,
+              cuotas,
+              pagos
+            }));
         });
       });
     });

@@ -42,6 +42,16 @@ function cargarDashboard() {
       set('total_pagado',   formatearMonto(data.pagos_mes    ?? 0));
       set('deuda_total',    formatearMonto(data.deuda_total  ?? 0));
 
+      // Cuota de integración: línea aparte, no suma a la deuda de cuotas
+      const integracionEl = document.getElementById('deuda_integracion');
+      const integracionPendiente = Number(data.integracion_pendiente_total || 0);
+      if (integracionEl) {
+        integracionEl.classList.toggle('d-none', integracionPendiente <= 0);
+        integracionEl.innerText = integracionPendiente > 0
+          ? `+ ${formatearMonto(integracionPendiente)} cuota integrante nuevo (${Number(data.integracion_pendiente_personas || 0)})`
+          : '';
+      }
+
       renderizarBalanceDashboard(data.balance);
 
       // Estadísticas por bloque usan asistenciasTabla ya cargado (sin fetch extra)

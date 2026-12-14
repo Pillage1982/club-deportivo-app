@@ -16,7 +16,7 @@ function normalizarTextoPago(valor) {
 // (integración, trajes, chaquetas, otros) que entran a caja sin abonar cuotas.
 const TIPOS_PAGO = {
   cuota: 'Cuota mensual',
-  integracion: 'Cuota de integración',
+  integracion: 'Cuota integrante nuevo',
   traje: 'Traje',
   chaqueta: 'Chaqueta institucional',
   otro: 'Otro'

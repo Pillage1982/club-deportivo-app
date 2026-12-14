@@ -33,6 +33,8 @@ exports.obtenerResumen = (callback) => {
         WHERE clave = 'saldo_anio_anterior'
       ), 0) AS saldo_anio_anterior,
       vef.deuda_total,
+      vef.integracion_pendiente_total,
+      vef.integracion_pendiente_personas,
       vef.socios_con_deuda,
       vef.cuotas_pendientes,
       vef.multas_pendientes
@@ -41,7 +43,9 @@ exports.obtenerResumen = (callback) => {
         IFNULL(SUM(CASE WHEN deuda_actual > 0 THEN deuda_actual ELSE 0 END), 0) AS deuda_total,
         COUNT(CASE WHEN deuda_actual > 0 THEN 1 END)                             AS socios_con_deuda,
         IFNULL(SUM(total_cuotas), 0)                                             AS cuotas_pendientes,
-        IFNULL(SUM(total_multas), 0)                                             AS multas_pendientes
+        IFNULL(SUM(total_multas), 0)                                             AS multas_pendientes,
+        IFNULL(SUM(integracion_pendiente), 0)                                    AS integracion_pendiente_total,
+        COUNT(CASE WHEN integracion_pendiente > 0 THEN 1 END)                    AS integracion_pendiente_personas
       FROM vista_estado_financiero
     ) vef
   `;

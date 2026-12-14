@@ -346,7 +346,9 @@ async function _obtenerReporteCuotasReal() {
   if (!respuesta.ok) throw new Error(data.mensaje || 'No se pudo cargar el reporte de pagos');
   return {
     pagosPorMes:  Array.isArray(data.pagosPorMes)  ? data.pagosPorMes  : [],
-    puntosCuotas: Array.isArray(data.puntosCuotas) ? data.puntosCuotas : []
+    puntosCuotas: Array.isArray(data.puntosCuotas) ? data.puntosCuotas : [],
+    integracionPendiente: new Map((Array.isArray(data.integracionPendiente) ? data.integracionPendiente : [])
+      .map(i => [Number(i.persona_id), Number(i.pendiente || 0)]))
   };
 }
 
@@ -406,6 +408,8 @@ async function exportarDeudoresExcel() {
     });
     fila['$ REAL'] = real;
     fila['SALDO'] = Math.max(0, totalCuotas - real);
+    // Cuota de integración: aparte del saldo de cuotas mensuales
+    fila['CUOTA INTEGRANTE NUEVO PENDIENTE'] = reporte.integracionPendiente.get(Number(p.id)) || 0;
     fila['TOTAL PUNTOS CUOTAS'] = puntosCuotasPorPersona.get(p.id) || 0;
     return fila;
   });
@@ -942,7 +946,7 @@ async function exportarDeudoresPDF() {
     startY: 30,
     head: [[
       'RUT', 'Ap. paterno', 'Ap. materno', 'Nombres', 'Bloque', 'Estado',
-      ...columnas.map(c => c.columna), '$ REAL', 'SALDO', 'PUNTOS CUOTAS'
+      ...columnas.map(c => c.columna), '$ REAL', 'SALDO', 'CUOTA INT. NUEVO', 'PUNTOS CUOTAS'
     ]],
     body: personas.map(p => {
       let real = 0;
@@ -958,6 +962,7 @@ async function exportarDeudoresPDF() {
         p.rut || '', p.apellido_paterno || '', p.apellido_materno || '', p.nombres || '',
         p.bloque || '', p.estado || 'activo', ...celdas,
         formatearMonto(real), formatearMonto(Math.max(0, totalCuotas - real)),
+        reporte.integracionPendiente.get(Number(p.id)) ? formatearMonto(reporte.integracionPendiente.get(Number(p.id))) : '',
         puntosCuotasPorPersona.get(p.id) || 0
       ];
     }),

@@ -5,6 +5,7 @@
 
 
 const { rutaUpload, enviarArchivoSubido } = require('../config/uploads');
+const cuotaIntegracionModel = require('../models/cuotaIntegracionModel');
 const fs           = require('fs');
 const crypto       = require('crypto');
 const pagoModel    = require('../models/pagoModel');
@@ -448,8 +449,11 @@ exports.obtenerReporteCuotas = (req, res) => {
   pagoModel.obtenerPagosCuotaPorMesReal((err, pagosPorMes) => {
     if (err) return res.status(500).json(err);
     puntajeModel.obtenerInicioTemporadaVigente()
-      .then(inicio => puntajeModel.obtenerPuntosCuotasPorPersona(inicio))
-      .then(puntosCuotas => res.json({ pagosPorMes, puntosCuotas }))
+      .then(inicio => Promise.all([
+        puntajeModel.obtenerPuntosCuotasPorPersona(inicio),
+        cuotaIntegracionModel.listarPendientes()
+      ]))
+      .then(([puntosCuotas, integracionPendiente]) => res.json({ pagosPorMes, puntosCuotas, integracionPendiente }))
       .catch(() => res.status(500).json({ mensaje: 'No se pudieron obtener los puntos de cuotas' }));
   });
 };

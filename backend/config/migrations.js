@@ -75,9 +75,26 @@ async function reconstruirVistaEstadoFinanciero() {
       (
         COALESCE(c.total_cuotas, 0)
         - COALESCE(pg.total_pagado, 0)
-      ) AS deuda_actual
+      ) AS deuda_actual,
+      -- Cuota de integración: línea aparte, NO suma a deuda_actual (dic-2026)
+      CASE
+        WHEN ci.id IS NULL THEN NULL
+        WHEN ci.exenta = 1 THEN 'exenta'
+        WHEN COALESCE(pint.pagado, 0) >= ci.monto THEN 'pagada'
+        ELSE 'pendiente'
+      END AS integracion_estado,
+      CASE WHEN ci.id IS NOT NULL AND ci.exenta = 0
+           THEN GREATEST(ci.monto - COALESCE(pint.pagado, 0), 0) ELSE 0 END AS integracion_pendiente
 
     FROM personas p
+
+    LEFT JOIN cuotas_integracion ci ON ci.persona_id = p.id
+
+    LEFT JOIN (
+      SELECT persona_id, SUM(monto_total) AS pagado
+      FROM pagos WHERE tipo_pago = 'integracion'
+      GROUP BY persona_id
+    ) pint ON pint.persona_id = p.id
 
     LEFT JOIN (
       SELECT persona_id, SUM(monto) AS total_multas
@@ -822,6 +839,57 @@ async function asegurarTablaConfiguracion() {
   `);
 }
 
+// Cuota de integración (dic-2026): un cargo único por integrante nuevo, aparte de
+// las cuotas mensuales (no entra al saldo a favor, al puntaje ni a "cuota al día").
+// Se genera al crear un integrante en el panel o al aceptar su solicitud (no al
+// reintegrar ni al reactivar a alguien que ya existía). Lo pagado se calcula en
+// vivo con los pagos tipo 'integracion' (ver models/cuotaIntegracionModel.js);
+// la tabla solo guarda el monto, si está exenta y de dónde salió.
+async function asegurarTablaCuotasIntegracion() {
+  await ejecutar(`
+    CREATE TABLE IF NOT EXISTS cuotas_integracion (
+      id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+      persona_id      BIGINT NOT NULL,
+      monto           INT NOT NULL,
+      exenta          TINYINT(1) NOT NULL DEFAULT 0,
+      origen          ENUM('panel', 'solicitud', 'retroactivo', 'manual') NOT NULL,
+      observacion     VARCHAR(255) NULL,
+      actualizado_por VARCHAR(100) NULL,
+      creado_en       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      actualizado_en  TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_cuota_integracion_persona (persona_id),
+      CONSTRAINT fk_cuota_integracion_persona FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE
+    )
+  `);
+
+  // Carga retroactiva, una sola vez (marca en configuracion): los integrantes con
+  // fecha de ingreso desde el inicio de la temporada vigente (decisión de la
+  // directiva, dic-2026) más quienes ya tienen un pago de integración registrado.
+  const marca = await ejecutar("SELECT 1 FROM configuracion WHERE clave = 'cuotas_integracion_retroactivo'");
+  if (marca.length) return;
+
+  const { monto, fechaInicioRetroactivo } = require('./cuotaIntegracion');
+  const { CATEGORIAS_HONORARIAS } = require('../utils/formacionRules');
+  const marcadores = CATEGORIAS_HONORARIAS.map(() => '?').join(', ');
+  const resultado = await ejecutar(`
+    INSERT IGNORE INTO cuotas_integracion (persona_id, monto, origen)
+    SELECT p.id, ?, 'retroactivo'
+    FROM personas p
+    WHERE p.activo = 1
+      AND (
+        ( p.fecha_ingreso >= ?
+          AND COALESCE(p.es_honorario, 0) = 0
+          AND LOWER(TRIM(COALESCE(p.bloque, ''))) NOT IN (${marcadores}) )
+        OR EXISTS (SELECT 1 FROM pagos pg WHERE pg.persona_id = p.id AND pg.tipo_pago = 'integracion')
+      )
+  `, [monto, fechaInicioRetroactivo, ...CATEGORIAS_HONORARIAS]);
+  await ejecutar(
+    "INSERT INTO configuracion (clave, valor, actualizado_por) VALUES ('cuotas_integracion_retroactivo', ?, 'migracion')",
+    [String(resultado.affectedRows)]
+  );
+  console.log(`[Migración] Cuota de integración retroactiva: ${resultado.affectedRows} integrantes`);
+}
+
 // Cartas de permiso para el colegio (Portal → Documentos). Años e integrantes se
 // congelan al aprobar, así el PDF se puede regenerar idéntico cuando se descargue.
 // codigo_verificacion va en el QR de la carta (página pública /verificar.html).
@@ -914,6 +982,7 @@ async function ejecutarMigraciones() {
   await asegurarTablaEnviosCumpleanos();
   await asegurarTablaAvisosActivacion();
   await asegurarTablaConfiguracion();
+  await asegurarTablaCuotasIntegracion();
   await asegurarTablaCartasPermiso();
   await asegurarMotivosJustificacion();
   await consolidarTiposCuota();

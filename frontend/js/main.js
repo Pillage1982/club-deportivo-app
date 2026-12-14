@@ -73,6 +73,11 @@ window.onload = () => {
 
   if (puedeVerOperacion) {
     actualizarBadgeJustificaciones();
+    // Solo el contador: la tabla se carga al abrir la pestaña
+    fetch(`${API_URL}/justificaciones/postulaciones`, { headers: getAuthHeaders() })
+      .then(res => (res.ok ? res.json() : []))
+      .then(actualizarBadgePostulaciones)
+      .catch(() => {});
   }
 
   if (puedeVerFinanzas) {
@@ -115,6 +120,10 @@ window.onload = () => {
     tabJustificaciones.addEventListener('shown.bs.tab', () => inicializarJustificaciones());
   }
 
+  // Postulaciones a bloques (pestaña propia)
+  document.querySelector('[href="#subtab_postulaciones"]')
+    ?.addEventListener('shown.bs.tab', () => inicializarPostulaciones());
+
   // Solicitudes "Súmate a la promesa" del sitio (solo admin)
   if (obtenerRolActual() === 'admin') {
     actualizarBadgeSolicitudes();
@@ -153,6 +162,7 @@ function aplicarRolesTabs() {
   if (!puedeVerOperacion) {
     document.getElementById('nav_subtab_form_evento')?.classList.add('d-none');
     document.getElementById('nav_subtab_justificaciones')?.classList.add('d-none');
+    document.getElementById('nav_subtab_postulaciones')?.classList.add('d-none');
     document.getElementById('nav_subtab_puntaje')?.classList.add('d-none');
   }
 
