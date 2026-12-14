@@ -41,7 +41,20 @@ function folioJustificacion(id) {
 function inicializarJustificaciones() {
   configurarFiltrosJustificaciones();
   cargarJustificaciones();
+}
+
+// Pestaña propia de Postulaciones a bloques (antes iba bajo Justificaciones).
+function inicializarPostulaciones() {
   cargarPostulacionesBloque();
+}
+
+// Contador de postulaciones pendientes en su pestaña.
+function actualizarBadgePostulaciones(filas) {
+  const badge = document.getElementById('badge_postulaciones');
+  if (!badge || !Array.isArray(filas)) return;
+  const pendientes = filas.filter(p => p.estado === 'pendiente').length;
+  badge.textContent = pendientes;
+  badge.classList.toggle('d-none', pendientes === 0);
 }
 
 function configurarFiltrosJustificaciones() {
@@ -521,6 +534,7 @@ function cargarPostulacionesBloque() {
       const filas = Array.isArray(data) ? data : [];
 
       cachePostulaciones = filas;
+      actualizarBadgePostulaciones(filas);
 
       if (!filas.length) {
         tabla.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No hay postulaciones</td></tr>';
